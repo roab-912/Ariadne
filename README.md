@@ -15,7 +15,7 @@ cargo run --locked
 ```
 
 Open [**http://127.0.0.1:8787**](http://127.0.0.1:8787) and select **View case flow**. The first build may download dependencies. Once built, the archive, exercises and PDF export work offline. Keep the terminal open while using Ariadne. Press **Ctrl+C** to stop the server.
-D:\Documents\Code\GitHub\Ariadne\docs\demo-ariadne.mp4
+
 [![Ariadne walkthrough. Where did the 25.5 million USDC withdrawn from the Ronin Bridge go?](docs/images/demo.png)](docs/demo-ariadne.mp4)
 
 The [2 min 4 sec video](docs/demo-ariadne.mp4) includes English narration and captions. You can also download the [English subtitles](docs/demo-ariadne.en.srt).
