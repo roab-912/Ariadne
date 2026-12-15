@@ -9,7 +9,7 @@ const DAI: &str = "0x6b175474e89094c44da98b954eedeac495271d0f";
 const USDT: &str = "0xdac17f958d2ee523a2206206994597c13d831ec7";
 const ARB_USDC: &str = "0xaf88d065e77c8cc2239327c5edb3a432268e5831";
 const BASE_USDC: &str = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
-const OP_USDC: &str = "0x0b2c639c533813f4aa9d7837caf62653d097ff85";
+const BSC_USDC: &str = "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d";
 const UNI: &str = "0x8ad599c3a0ff1de082011efddc58f1908eb6e6d8";
 const AAVE: &str = "0x87870bca3f3fd6335c3f4ce8392d69350b4fa4e2";
 const ALICE: &str = "0x9b21af312cdc81c1634bad14f00a38b518a682f1";
@@ -28,6 +28,8 @@ fn movement(from: &str, to: &str, token: &str, amount: &str) -> Movement {
     let (symbol, decimals) = match token {
         "" => ("ETH", 18),
         "POL" => ("POL", 18),
+        "BNB" => ("BNB", 18),
+        BSC_USDC => ("USDC", 18),
         USDT => ("USDT", 6),
         DAI => ("DAI", 18),
         _ => ("USDC", 6),
@@ -49,6 +51,9 @@ fn movement(from: &str, to: &str, token: &str, amount: &str) -> Movement {
 }
 
 pub fn load(query: &Query, now: u64) -> Page {
+    if query.chain == SOLANA {
+        return solana(query, now);
+    }
     use Operation::*;
     let mut page = Page::default();
     let mut record =
@@ -146,7 +151,7 @@ pub fn load(query: &Query, now: u64) -> Page {
         Some(Contract),
         vec![m(WALLET, AAVE, DAI, "3200")],
     );
-    record(7, 10, 395, None, vec![m(WALLET, BOB, "", "0.35")]);
+    record(7, 56, 395, None, vec![m(WALLET, BOB, "BNB", "0.35")]);
     record(8, 137, 980, None, vec![m(CAROL, WALLET, "POL", "850")]);
     record(
         9,
@@ -187,7 +192,7 @@ pub fn load(query: &Query, now: u64) -> Page {
         None,
         vec![m(WALLET, ALICE, BASE_USDC, "250")],
     );
-    record(18, 10, 6003, None, vec![m(CAROL, WALLET, "", "0.83")]);
+    record(18, 56, 6003, None, vec![m(CAROL, WALLET, "BNB", "0.83")]);
     record(19, 1, 6742, None, vec![m(CAROL, WALLET, USDT, "7000")]);
     record(
         20,
@@ -221,15 +226,88 @@ pub fn load(query: &Query, now: u64) -> Page {
     record(30, 1, 5, None, vec![m(UNI, CAROL, "", "0.91")]);
     record(31, 1, 2, None, vec![m(CAROL, BOB, "", "0.3")]);
     // A distribution and a convergence, using a distinct asset from the
-    // other OP transactions so that both branches are easy to inspect.
-    record(32, 10, 530, None, vec![m(RELAY, WALLET, OP_USDC, "100")]);
-    record(33, 10, 520, None, vec![m(WALLET, ALICE, OP_USDC, "50")]);
-    record(34, 10, 510, None, vec![m(WALLET, BOB, OP_USDC, "50")]);
-    record(35, 10, 500, None, vec![m(ALICE, CAROL, OP_USDC, "50")]);
-    record(36, 10, 490, None, vec![m(BOB, CAROL, OP_USDC, "50")]);
+    // other BSC transactions so that both branches are easy to inspect.
+    record(32, 56, 530, None, vec![m(RELAY, WALLET, BSC_USDC, "100")]);
+    record(33, 56, 520, None, vec![m(WALLET, ALICE, BSC_USDC, "50")]);
+    record(34, 56, 510, None, vec![m(WALLET, BOB, BSC_USDC, "50")]);
+    record(35, 56, 500, None, vec![m(ALICE, CAROL, BSC_USDC, "50")]);
+    record(36, 56, 490, None, vec![m(BOB, CAROL, BSC_USDC, "50")]);
     page
 }
 
 fn hash_for_bridge() -> String {
     hash(3579612)
+}
+
+pub fn sol_key(id: u8) -> String {
+    bs58::encode([id; 32]).into_string()
+}
+pub fn sol_signature(id: u8) -> String {
+    bs58::encode([id; 64]).into_string()
+}
+
+fn solana(query: &Query, now: u64) -> Page {
+    let net = network(SOLANA).unwrap();
+    let mut page = Page::default();
+    for (id, sender, recipient, token, raw) in [
+        (1, 2, 1, false, "2500000000"),
+        (2, 1, 3, false, "250000000"),
+        (3, 2, 1, true, "100000000"),
+        (4, 1, 3, true, "50000000"),
+        (5, 1, 4, true, "50000000"),
+        (6, 3, 5, true, "50000000"),
+        (7, 4, 5, true, "50000000"),
+    ] {
+        let from = sol_key(sender);
+        let to = sol_key(recipient);
+        let hash = sol_signature(id);
+        let invoked = matches!(id, 4 | 5);
+        let matches = match query.kind {
+            Kind::Wallet => {
+                query.value == from
+                    || query.value == to
+                    || (invoked && query.value == sol_key(8) && query.trace.is_none())
+            }
+            Kind::Token => token && query.value == SOL_USDC,
+            Kind::Transaction => query.value == hash,
+        };
+        if !matches {
+            continue;
+        }
+        let mut item = evm::basic_activity(
+            net,
+            hash,
+            370_000_000 + u64::from(id) * 150,
+            Timestamp::Unix(now - u64::from(8 - id) * 60),
+        );
+        item.status = Status::Success;
+        item.caller = Some(from.clone());
+        item.target = Some(to.clone());
+        item.fee = Some("5000".into());
+        if invoked {
+            let program = sol_key(8);
+            item.target = Some(program.clone());
+            page.entities.insert(program.clone(), Entity::Program);
+            item.actions.push(Action {
+                kind: Operation::Contract,
+                address: program,
+                evidence: "Exercise distribution program".into(),
+                bridge: None,
+            });
+        }
+        page.entities.insert(from.clone(), Entity::Wallet);
+        page.entities.insert(to.clone(), Entity::Wallet);
+        item.moves.push(Movement {
+            id: "ix-0".into(),
+            from,
+            to,
+            raw: raw.into(),
+            symbol: if token { "USDC" } else { "SOL" }.into(),
+            token: token.then(|| SOL_USDC.into()),
+            decimals: Some(if token { 6 } else { 9 }),
+            ceiling: None,
+        });
+        page.items.push(item);
+    }
+    page
 }

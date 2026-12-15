@@ -15,6 +15,7 @@ const paths = {
   search: '<circle cx="10.6" cy="10.6" r="7.5"/><path d="m16 16 5 5"/>',
   x: '<path d="m6 6 12 12M6 18 18 6"/>',
   arrow: '<path d="M4 12h16m-7-7 7 7-7 7"/>',
+  back: '<path d="M20 12H4m7-7-7 7 7 7"/>',
   copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2"/>',
   filter:
     '<path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>',
@@ -51,14 +52,12 @@ const logos = await fetch('/logos.json').then((r) => r.json())
 const src = new Map(
   Object.entries(logos).map(([id, svg]) => [id, 'data:image/svg+xml,' + encodeURIComponent(svg)])
 )
-const chains = { 1: 'ETH', 42161: 'arbitrum-one', 8453: 'base', 137: 'polygon', 10: 'optimism' }
+const chains = { 1: 'ETH', 42161: 'arbitrum-one', 8453: 'base', 137: 'polygon', 56: 'BNB', 101: 'SOL' }
 const protocols = {
   'Uniswap V3': 'brand-uniswap',
   'Aave V3': 'brand-AAVE',
   Across: 'ACX',
-  'Bybit Safe': 'bybit',
   'Ronin Bridge': 'ronin',
-  'Poly Network': 'token',
   WETH: 'ETH',
   '1inch': '1INCH',
   Curve: 'CRV',
@@ -68,10 +67,7 @@ export function logo(id, size = 20) {
   return `<span class="logo" style="--size:${size}px" aria-hidden="true">${img ? `<img src="${img}" alt="">` : icon('token', size)}</span>`
 }
 export const chainLogo = (id, size = 18) => logo(chains[id], size)
-export const mark = (name, size = 21) =>
-  name === 'Poly Network'
-    ? `<span class="poly-mark" aria-hidden="true" style="--size:${size}px">P</span>`
-    : logo(protocols[name], size)
+export const mark = (name, size = 21) => logo(protocols[name], size)
 
 export function avatar(seed, size = 22) {
   const colors = [
@@ -81,6 +77,11 @@ export function avatar(seed, size = 22) {
     ['#ffeadb', '#fb7044'],
     ['#d8edff', '#169dd6'],
   ]
+  if (!seed.startsWith('0x')) {
+    let hash = 0
+    for (const c of seed) hash = (Math.imul(hash, 31) + c.charCodeAt(0)) >>> 0
+    seed = '0x' + hash.toString(16).padStart(8, '0') + ((hash * 17) >>> 0).toString(16).padStart(8, '0')
+  }
   const [bg, fg] = colors[parseInt(seed.slice(2, 6), 16) % colors.length] || colors[0]
   let cells = ''
   for (let k = 0; k < 15; k++) {
@@ -95,74 +96,143 @@ export function avatar(seed, size = 22) {
 function positions(n) {
   switch (n) {
     case 1:
-      return [[313, 135]]
+      return [[326, 145]]
     case 2:
       return [
-        [60, 135],
-        [330, 135],
+        [63, 145],
+        [327, 145],
       ]
     case 3:
       return [
         [80, 57],
         [310, 57],
-        [195, 246],
+        [195, 237],
       ]
     case 4:
       return [
-        [85, 57],
-        [305, 57],
-        [85, 222],
-        [305, 222],
+        [78, 55],
+        [312, 55],
+        [78, 235],
+        [312, 235],
       ]
     case 5:
       return [
-        [89, 50],
-        [301, 50],
-        [331, 185],
-        [59, 185],
-        [195, 248],
+        [76, 50],
+        [314, 50],
+        [328, 175],
+        [62, 175],
+        [195, 236],
       ]
     default:
       return [
-        [101, 45],
-        [289, 45],
-        [339, 141],
-        [51, 141],
-        [101, 237],
-        [289, 237],
+        [76, 50],
+        [314, 50],
+        [329, 145],
+        [61, 145],
+        [76, 240],
+        [314, 240],
       ]
   }
 }
 
-// The arrow is drawn on the quadratic curve at t=.5, outside the node labels.
-function edge(x, y, flow, [sx, sy] = [195, 136]) {
+// A real button serves keyboard users. The wide invisible stroke is the same
+// target for pointer users, including on the gaps in the dashed line.
+export function flowBadge(link, point) {
+  const { number, flow, txs, address, protocol, from, to } = link
+  const direction = { in: 'Incoming', out: 'Outgoing', both: 'Both ways' }[flow]
+  const label = address
+    ? `${direction} · ${esc(protocol || short(address))}`
+    : `${short(from)} → ${short(to)}`
+  const hint = `Flow ${number} · ${label} · View ${txs.size === 1 ? 'transaction' : txs.size + ' transactions'}`
+  const style = point ? `style="left:${point.x}%;top:${point.y}%;--angle:${point.angle}deg"` : ''
+  return `<button type="button" class="flow-badge ${flow} ${point ? 'marker' : ''}" data-do="flow" data-number="${number}" ${style} title="${hint}" aria-label="${hint}"><span>${number}</span></button>`
+}
+
+export function flowPath(link, path, thickness = 0) {
+  return `<g class="edge ${link.flow}" data-do="flow" data-number="${link.number}">
+    ${thickness ? `<path d="${path}" stroke-width="${thickness}" opacity=".21"/>` : ''}
+    <path class="line" d="${path}"/>
+    <path d="${path}" stroke="transparent" stroke-width="24" pointer-events="stroke"/></g>`
+}
+
+export const flowHint = `<div class="flow-hint">${icon('graph', 15)}<span>Click an address to open its feed or an arrow to see the transactions.</span></div>`
+
+// Place the marker just past the midpoint to clear the larger central node.
+function edge(link, [x, y]) {
+  const [sx, sy] = link.parent || [195, 145]
   const dx = x - sx,
     dy = y - sy
   const side = (dx >= 0 ? 1 : -1) * (dy >= 0 ? 1 : -1)
-  const cx = sx + dx / 2 + side * dy * 0.2,
-    cy = sy + dy / 2 - side * dx * 0.2
-  const mx = (sx + x + 2 * cx) / 4,
-    my = (sy + y + 2 * cy) / 4
-  const angle = (Math.atan2(dy, dx) * 180) / Math.PI + (flow === 'in' ? 180 : 0)
-  return `<g class="edge ${flow}"><path class="line" d="M${sx} ${sy}Q${cx} ${cy} ${x} ${y}"/>
-    <g transform="translate(${mx},${my}) rotate(${angle})"><path d="M-3 -4 3 0-3 4"/>
-    ${flow === 'both' ? '<path d="M-7 -4-13 0-7 4"/>' : ''}</g></g>`
+  const bend = side * (dy === 0 ? 0 : 0.11)
+  const cx = sx + dx / 2 + bend * dy,
+    cy = sy + dy / 2 - bend * dx
+  const t = link.parent ? 0.5 : 0.56
+  const mx = sx + t * dx + 2 * t * (1 - t) * bend * dy,
+    my = sy + t * dy - 2 * t * (1 - t) * bend * dx
+  const angle = (Math.atan2(dy, dx) * 180) / Math.PI + (link.flow === 'in' ? 180 : 0)
+  return {
+    path: flowPath(link, `M${sx} ${sy}Q${cx} ${cy} ${x} ${y}`),
+    badge: flowBadge(link, { x: mx / 3.9, y: my / 2.9, angle }),
+  }
+}
+
+const roles = {
+  wallet: ['Wallet', 'wallet'],
+  bridge: ['Bridge', 'bridge'],
+  contract: ['Smart contract', 'contract'],
+  program: ['Program', 'contract'],
+  lp: ['LP', 'lp'],
+  dex: ['DEX', 'swap'],
+  token: ['Token', 'token'],
+  tokenaccount: ['SPL account', 'token'],
+  transaction: ['Transaction', 'transaction'],
+  zero: ['Zero address', 'x'],
+  address: ['Address', 'help'],
+  mixed: ['Mixed types', 'layers'],
+}
+
+export function roleTag(kind, compact = false) {
+  const [name, glyph] = roles[kind]
+  const hint =
+    !compact &&
+    ['bridge', 'lp', 'contract', 'dex', 'program', 'address', 'mixed', 'tokenaccount'].includes(kind)
+  return `<em class="role-tag role-${kind}" data-role="${kind}">${icon(glyph, 12)}${name}${hint ? `<i data-tip="${kind}">${icon('info', 12)}</i>` : ''}</em>`
+}
+
+export function programList(items, root, chain) {
+  const programs = [...new Set(items.flatMap((tx) => tx.actions.map((a) => a.address)))].filter(
+    (a) => a && a !== root
+  )
+  if (!programs.length) return ''
+  const button = (address) =>
+    `<button data-do="node" data-chain="${chain}" data-value="${address}" title="Explore calls to ${address}">${icon('contract', 14)}${short(address)}${icon('right', 13)}</button>`
+  return `<details class="programs" ${programs.length <= 3 ? 'open' : ''}><summary>Programs called (${programs.length})</summary><div>${programs.map(button).join('')}</div></details>`
 }
 
 export function diagram(nodes, root, kind) {
-  if (!nodes.length) return '<div class="empty">Aucun flux à cartographier</div>'
+  if (!nodes.length) return '<div class="empty">No transfers to map</div>'
   const coords = nodes[0].coords ? nodes.map((n) => n.coords) : positions(nodes.length)
+  const edges = nodes.flatMap((node, k) => (node.number ? [edge(node, coords[k])] : []))
+  const above = coords.some(([x, y]) => x === 195 && y > 145)
   return `<div class="map"><svg viewBox="0 0 390 290" aria-hidden="true" preserveAspectRatio="none">
-    ${nodes.map((node, k) => (node.detached ? '' : edge(...coords[k], node.flow, node.parent))).join('')}</svg>
-    ${nodes.every((n) => n.parent || n.detached) ? '' : `<div class="map-center"><span>${icon(kind, 28)}</span><b>${short(root)}</b></div>`}
+    ${edges.map((e) => e.path).join('')}</svg>
+    ${nodes.every((n) => n.parent || n.detached) ? '' : `<button class="map-center ${above ? 'above' : ''}" data-do="center" title="Open ${root}"><span>${icon(roles[kind][1], 28)}</span><b>${short(root)}${roleTag(kind, true)}</b></button>`}
+    ${edges.map((e) => e.badge).join('')}
     ${nodes
       .map((node, k) => {
         const [x, y] = coords[k]
-        return `<button type="button" class="map-node" data-do="node" data-idx="${k}" style="left:${x / 3.9}%;top:${y / 2.9}%" title="${esc(node.address)} · ${node.count} opération(s)">
-        <span>${node.protocol ? mark(node.protocol, 32) : avatar(node.address, 33)}</span>
-        <b>${esc(node.protocol || short(node.address))}</b></button>`
+        const label = y < 145 ? (x === 195 ? 'beside' : 'above') : ''
+        const [type, glyph] = roles[node.role]
+        const symbol = node.protocol
+          ? mark(node.protocol, 32)
+          : ['wallet', 'address', 'mixed'].includes(node.role)
+            ? avatar(node.address, 33)
+            : icon(glyph, 23)
+        return `<button type="button" class="map-node ${label}" data-do="node" data-value="${node.address}" data-chain="${node.chain}" ${node.number ? `data-number="${node.number}"` : ''} style="left:${x / 3.9}%;top:${y / 2.9}%" title="${type} · Open feed for ${node.address}" aria-label="Explore ${esc(node.protocol || short(node.address))} · ${type}">
+        <span>${symbol}</span>
+        <b>${esc(node.protocol || short(node.address))}${roleTag(node.role)}</b></button>`
       })
       .join('')}
   </div>
-  <div class="legend"><span class="in">Entrées</span><span class="out">Sorties</span><span class="both">Dans les deux sens</span></div>`
+  <div class="legend"><span class="in">${kind === 'program' ? 'Senders' : 'Incoming'}</span><span class="out">${kind === 'program' ? 'Recipients' : 'Outgoing'}</span><span class="both">Both ways</span></div>${kind === 'program' ? '<div class="program-note">Arrows show the participants in transactions that call this program.</div>' : ''}${flowHint}`
 }

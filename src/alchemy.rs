@@ -4,14 +4,16 @@ use std::collections::{BTreeMap, HashSet};
 
 use crate::{domain::*, evm};
 
+mod solana;
+
 #[cfg(test)]
 mod tests;
 
 type Result<T> = std::result::Result<T, &'static str>;
 
-const QUOTA: &str = "Limite Alchemy atteinte. Réessayez dans quelques instants.";
-const DENIED: &str = "Clé Alchemy refusée ou réseau désactivé pour cette clé.";
-const INVALID: &str = "La réponse d’Alchemy est incomplète ou illisible.";
+const QUOTA: &str = "Alchemy rate limit reached. Try again shortly.";
+const DENIED: &str = "Alchemy rejected this key or the network is disabled for this key.";
+const INVALID: &str = "Alchemy returned incomplete or unreadable data.";
 
 struct Rpc<'a> {
     client: &'a Client,
@@ -29,23 +31,23 @@ impl Rpc<'_> {
             .await
             .map_err(|e| {
                 if e.is_timeout() {
-                    "Alchemy met trop de temps à répondre."
+                    "Alchemy took too long to respond."
                 } else {
-                    "Connexion à Alchemy impossible."
+                    "Could not connect to Alchemy."
                 }
             })?;
         match response.status() {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(DENIED),
             StatusCode::TOO_MANY_REQUESTS => return Err(QUOTA),
             s if !s.is_success() => {
-                return Err("Requête refusée par Alchemy. Vérifiez la clé et le réseau.");
+                return Err("Alchemy rejected the request. Check the API key and network.");
             }
             _ => {}
         }
         let mut bytes = vec![];
         while let Some(chunk) = response.chunk().await.map_err(|_| INVALID)? {
             if bytes.len() + chunk.len() > 12 * 1024 * 1024 {
-                return Err("Réponse trop volumineuse. Recherchez une transaction précise.");
+                return Err("Response too large. Search for a specific transaction.");
             }
             bytes.extend_from_slice(&chunk);
         }
@@ -60,21 +62,21 @@ impl Rpc<'_> {
             return Err(match code {
                 429 | -32005 => QUOTA,
                 401 | 403 => DENIED,
-                -32602 => "Paramètres refusés ou pagination expirée. Relancez la recherche.",
-                _ => "Erreur RPC Alchemy. Vérifiez les accès de votre application.",
+                -32602 => "Invalid parameters or expired page. Run the search again.",
+                _ => "Alchemy RPC error. Check your application permissions.",
             });
         }
         result.get_mut("result").map(Value::take).ok_or(INVALID)
     }
 
     // Batch responses are unordered. Match by ID and leave missing receipts unverified.
-    async fn batch(&self, method: &str, values: &[String]) -> Result<Vec<Value>> {
-        let mut results = Vec::with_capacity(values.len());
-        for group in values.chunks(16) {
+    async fn batch(&self, method: &str, params: Vec<Value>) -> Result<Vec<Value>> {
+        let mut results = Vec::with_capacity(params.len());
+        for group in params.chunks(16) {
             let reqs: Vec<_> = group
                 .iter()
                 .enumerate()
-                .map(|(i, value)| json!({"jsonrpc":"2.0","id":i,"method":method,"params":[value]}))
+                .map(|(i, value)| json!({"jsonrpc":"2.0","id":i,"method":method,"params":value}))
                 .collect();
             let response = self.send(Value::Array(reqs)).await?;
             let mut rows = vec![Value::Null; group.len()];
@@ -96,9 +98,76 @@ pub async fn load(client: &Client, net: Network, q: &Query) -> Result<Page> {
         client,
         url: format!("https://{}.g.alchemy.com/v2/{}", net.rpc, q.key),
     };
-    match q.kind {
-        Kind::Transaction => transaction(&rpc, net, &q.value).await,
-        Kind::Wallet | Kind::Token => history(&rpc, net, q).await,
+    let mut page = if net.id == SOLANA {
+        solana::load(&rpc, net, q).await?
+    } else {
+        match q.kind {
+            Kind::Transaction => transaction(&rpc, net, &q.value).await,
+            Kind::Wallet | Kind::Token => history(&rpc, net, q).await,
+        }?
+    };
+    // Classification is optional. Never drop a transfer because a code lookup failed.
+    let addresses = candidates(&page, q);
+    if !addresses.is_empty() {
+        let classify = async {
+            if net.id == SOLANA {
+                solana::classify(&rpc, &addresses, &mut page).await;
+            } else {
+                classify_evm(&rpc, &addresses, &mut page).await;
+            }
+        };
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), classify).await;
+    }
+    Ok(page)
+}
+
+fn candidates(page: &Page, q: &Query) -> Vec<String> {
+    let mut counts = BTreeMap::<&str, usize>::new();
+    for tx in &page.items {
+        let mut seen = HashSet::new();
+        for m in &tx.moves {
+            for address in [&m.from, &m.to] {
+                if seen.insert(address) {
+                    *counts.entry(address).or_default() += 1;
+                }
+            }
+        }
+    }
+    if q.kind == Kind::Wallet && !page.items.is_empty() {
+        counts.insert(&q.value, usize::MAX);
+    }
+    let mut ranked: Vec<_> = counts.into_iter().collect();
+    ranked.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    ranked
+        .into_iter()
+        .take(12)
+        .map(|(s, _)| s.to_owned())
+        .collect()
+}
+
+async fn classify_evm(rpc: &Rpc<'_>, addresses: &[String], page: &mut Page) {
+    let params = addresses
+        .iter()
+        .map(|address| json!([address, "latest"]))
+        .collect();
+    let Ok(result) = rpc.batch("eth_getCode", params).await else {
+        return;
+    };
+    for (address, value) in addresses.iter().zip(result) {
+        let Some(code) = value.as_str().and_then(|s| s.strip_prefix("0x")) else {
+            continue;
+        };
+        if !code.len().is_multiple_of(2) || !code.bytes().all(|c| c.is_ascii_hexdigit()) {
+            continue;
+        }
+        // EIP-7702 delegates execution without turning the account into a contract.
+        let role =
+            if code.is_empty() || (code.len() == 46 && code[..6].eq_ignore_ascii_case("ef0100")) {
+                Entity::Wallet
+            } else {
+                Entity::Contract
+            };
+        page.entities.insert(address.clone(), role);
     }
 }
 
@@ -195,7 +264,7 @@ async fn history(rpc: &Rpc<'_>, net: Network, q: &Query) -> Result<Page> {
             Ok(data) => data,
             Err(e) => {
                 error = Some(e);
-                page.warn(&format!("Historique partiel ({side}). {e}"));
+                page.warn(&format!("Partial history ({side}). {e}"));
                 continue;
             }
         };
@@ -206,7 +275,7 @@ async fn history(rpc: &Rpc<'_>, net: Network, q: &Query) -> Result<Page> {
         }
         for row in rows {
             let Some((item, movement)) = transfer(net, row) else {
-                page.warn("Certains transferts sont incomplets et ont été écartés.");
+                page.warn("Some incomplete transfers were skipped.");
                 continue;
             };
             if movement.raw == "0" || !seen.insert((item.hash.clone(), movement.id.clone())) {
@@ -226,11 +295,14 @@ async fn history(rpc: &Rpc<'_>, net: Network, q: &Query) -> Result<Page> {
         }
     }
     if !successful {
-        return Err(error.unwrap_or("Pagination incompatible avec la recherche."));
+        return Err(error.unwrap_or("These page details do not match the search."));
     }
     let hashes: Vec<_> = by_hash.keys().cloned().collect();
     let receipts = rpc
-        .batch("eth_getTransactionReceipt", &hashes)
+        .batch(
+            "eth_getTransactionReceipt",
+            hashes.iter().map(|h| json!([h])).collect(),
+        )
         .await
         .unwrap_or_default();
     for (i, mut item) in by_hash.into_values().enumerate() {
@@ -238,7 +310,7 @@ async fn history(rpc: &Rpc<'_>, net: Network, q: &Query) -> Result<Page> {
             .get(i)
             .is_some_and(|r| evm::apply_receipt(&mut item, net, r))
         {
-            page.warn("Certains reçus sont indisponibles. Le type d’opération et l’ordre dans le bloc peuvent être incomplets.");
+            page.warn("Some receipts are unavailable. Transaction types and order within a block may be incomplete.");
         }
         page.items.push(item);
     }
@@ -252,7 +324,7 @@ async fn transaction(rpc: &Rpc<'_>, net: Network, hash: &str) -> Result<Page> {
         return Ok(page);
     }
     if tx["blockNumber"].is_null() {
-        return Err("Transaction en attente de confirmation.");
+        return Err("Transaction awaiting confirmation.");
     }
     let block = evm::number(&tx["blockNumber"]).ok_or(INVALID)?;
     let (receipt, header) = tokio::try_join!(
@@ -301,9 +373,7 @@ async fn transaction(rpc: &Rpc<'_>, net: Network, hash: &str) -> Result<Page> {
             match block_transfers {
                 Ok(v) if v["transfers"].is_array() => {
                     if v["pageKey"].as_str().is_some_and(|p| !p.is_empty()) {
-                        page.warn(
-                            "Bloc très actif. Les transferts internes peuvent être incomplets.",
-                        );
+                        page.warn("Busy block. Some internal transfers may be missing.");
                     }
                     for row in v["transfers"].as_array().unwrap() {
                         if row["category"] == "internal"
@@ -317,10 +387,10 @@ async fn transaction(rpc: &Rpc<'_>, net: Network, hash: &str) -> Result<Page> {
                         }
                     }
                 }
-                _ => page.warn("Transferts internes indisponibles pour cette transaction."),
+                _ => page.warn("Internal transfers are unavailable for this transaction."),
             }
         } else {
-            page.warn("L’index des transferts internes n’est pas disponible sur ce réseau.");
+            page.warn("This network has no index of internal transfers.");
         }
         let mut tokens = Vec::new();
         for log in receipt["logs"].as_array().ok_or(INVALID)? {
@@ -335,7 +405,10 @@ async fn transaction(rpc: &Rpc<'_>, net: Network, hash: &str) -> Result<Page> {
             }
         }
         let meta = rpc
-            .batch("alchemy_getTokenMetadata", &tokens)
+            .batch(
+                "alchemy_getTokenMetadata",
+                tokens.iter().map(|t| json!([t])).collect(),
+            )
             .await
             .unwrap_or_default();
         for m in &mut item.moves {
@@ -351,7 +424,9 @@ async fn transaction(rpc: &Rpc<'_>, net: Network, hash: &str) -> Result<Page> {
                 m.symbol = evm::symbol(&v["symbol"]);
             }
             if m.decimals.is_none() {
-                page.warn("Décimales inconnues. Les quantités concernées sont en unités brutes du contrat.");
+                page.warn(
+                    "Unknown decimal precision. Affected amounts are shown in raw contract units.",
+                );
             }
         }
         if item.actions.is_empty()
@@ -366,11 +441,11 @@ async fn transaction(rpc: &Rpc<'_>, net: Network, hash: &str) -> Result<Page> {
                     item.actions.push(Action {
                         kind: Operation::Contract,
                         address: to.clone(),
-                        evidence: "Code du contrat au bloc observé".into(),
+                        evidence: "Contract code at the observed block".into(),
                         bridge: None,
                     });
                 }
-                Err(_) => page.warn("Code du destinataire indisponible pour ce bloc."),
+                Err(_) => page.warn("Recipient code is unavailable for this block."),
                 _ => {}
             }
         }

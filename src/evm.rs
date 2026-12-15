@@ -291,9 +291,9 @@ pub fn apply_receipt(item: &mut Activity, net: Network, receipt: &Value) -> bool
                 kind: Operation::Contract,
                 address: target.clone(),
                 evidence: if creation {
-                    "Création du contrat".into()
+                    "Contract creation".into()
                 } else {
-                    "Journaux du contrat".into()
+                    "Contract logs".into()
                 },
                 bridge: None,
             });

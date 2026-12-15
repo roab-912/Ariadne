@@ -1,5 +1,6 @@
 use crate::domain::*;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 #[cfg(test)]
@@ -15,6 +16,8 @@ pub struct Incident {
     summary: String,
     source: String,
     publisher: String,
+    #[serde(skip_serializing)]
+    code_bytes: BTreeMap<String, usize>,
     #[serde(skip_serializing)]
     items: Vec<Activity>,
 }
@@ -32,6 +35,18 @@ impl Incident {
         let overview =
             q.overview && q.trace.is_none() && q.kind == Kind::Wallet && q.value == self.wallet;
         let mut page = Page::default();
+        // eth_getCode at the first archived movement for each address.
+        // The archived incident predates EIP-7702.
+        for (address, size) in &self.code_bytes {
+            page.entities.insert(
+                address.clone(),
+                if *size == 0 {
+                    Entity::Wallet
+                } else {
+                    Entity::Contract
+                },
+            );
+        }
         for item in &self.items {
             let mut item = item.clone();
             if !overview {

@@ -17,7 +17,10 @@ pub struct Network {
     pub spoke: &'static str,
 }
 
-pub const NETWORKS: [Network; 5] = [
+// Internal routing key for Solana mainnet, never an EVM chain ID.
+pub const SOLANA: u64 = 101;
+pub const SOL_USDC: &str = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+pub const NETWORKS: [Network; 6] = [
     Network {
         id: 1,
         name: "Ethereum",
@@ -55,13 +58,22 @@ pub const NETWORKS: [Network; 5] = [
         spoke: "0x9295ee1d8c5b022be115a2ad3c30c72e34e7f096",
     },
     Network {
-        id: 10,
-        name: "Optimism",
-        native: "ETH",
-        rpc: "opt-mainnet",
+        id: 56,
+        name: "BNB Smart Chain",
+        native: "BNB",
+        rpc: "bnb-mainnet",
+        internal: true,
+        explorer: "https://bscscan.com",
+        spoke: "0x4e8e101924ede233c13e2d8622dc8aed2872d505",
+    },
+    Network {
+        id: SOLANA,
+        name: "Solana",
+        native: "SOL",
+        rpc: "solana-mainnet",
         internal: false,
-        explorer: "https://optimistic.etherscan.io",
-        spoke: "0x6f26bf09b1c792e3228e5467807a900a503c0281",
+        explorer: "https://solscan.io",
+        spoke: "",
     },
 ];
 
@@ -73,6 +85,21 @@ pub fn is_hex(value: &str, bytes: usize) -> bool {
     value.len() == 2 + bytes * 2
         && value.starts_with("0x")
         && value[2..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn is_base58(value: &str, size: usize) -> bool {
+    let mut buffer = [0; 64];
+    value.len() <= 88 && bs58::decode(value).onto(&mut buffer[..]).ok() == Some(size)
+}
+
+impl Network {
+    fn valid_reference(self, s: &str, tx: bool) -> bool {
+        if self.id == SOLANA {
+            is_base58(s, if tx { 64 } else { 32 })
+        } else {
+            is_hex(s, if tx { 32 } else { 20 })
+        }
+    }
 }
 
 #[derive(Deserialize, PartialEq, Eq, Clone, Copy)]
@@ -113,20 +140,29 @@ pub struct Trace {
 
 impl Query {
     pub fn validate(&mut self) -> Result<Network, &'static str> {
-        let net = network(self.chain).ok_or("Réseau inconnu.")?;
-        self.value = self.value.trim().to_ascii_lowercase();
+        let net = network(self.chain).ok_or("Unknown network.")?;
+        self.value = self.value.trim().to_owned();
+        if self.chain != SOLANA {
+            self.value.make_ascii_lowercase();
+        }
         let tx = self.kind == Kind::Transaction;
-        if !is_hex(&self.value, if tx { 32 } else { 20 }) {
-            return Err(if tx {
-                "Un hash doit commencer par 0x suivi de 64 caractères hexadécimaux."
+        if !net.valid_reference(&self.value, tx) {
+            return Err(if self.chain == SOLANA {
+                if tx {
+                    "Enter a Solana signature in Base58 (64 bytes)."
+                } else {
+                    "Enter a Solana address or mint in Base58 (32 bytes)."
+                }
+            } else if tx {
+                "A transaction hash must start with 0x followed by 64 hexadecimal characters."
             } else {
-                "Une adresse doit commencer par 0x suivi de 40 caractères hexadécimaux."
+                "An address must start with 0x followed by 40 hexadecimal characters."
             });
         }
         if let Some(id) = &self.case_id
             && (self.chain != 1 || self.demo || crate::cases::find(id).is_none())
         {
-            return Err("Dossier ou réseau incompatible.");
+            return Err("Incompatible case or network.");
         }
         if !self.demo
             && self.case_id.is_none()
@@ -136,34 +172,53 @@ impl Query {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
         {
-            return Err("Indiquez une clé API Alchemy valide pour ce réseau.");
+            return Err("Enter a valid Alchemy API key for this network.");
         }
         if let Some(trace) = &self.trace
             && (self.kind != Kind::Wallet
-                || !is_hex(&trace.hash, 32)
-                || trace.token.as_deref().is_some_and(|s| !is_hex(s, 20))
+                || !net.valid_reference(&trace.hash, true)
+                || trace
+                    .token
+                    .as_deref()
+                    .is_some_and(|s| !net.valid_reference(s, false))
                 || !(1..=78).contains(&trace.limit.len())
                 || !trace.limit.bytes().all(|c| c.is_ascii_digit())
                 || trace.limit.starts_with('0'))
         {
-            return Err("Point de départ du traçage invalide.");
+            return Err("Invalid starting point for the trace.");
         }
         if let Some(pages) = &self.pages
             && (tx
+                || pages.len() > 7
                 || pages.is_empty()
                 || pages.iter().any(|(k, v)| {
-                    !matches!(k.as_str(), "in" | "out" | "token") || v.is_empty() || v.len() > 1024
+                    let valid_key = if self.chain == SOLANA {
+                        is_base58(k, 32) && is_base58(v, 64)
+                    } else {
+                        matches!(k.as_str(), "in" | "out" | "token")
+                    };
+                    !valid_key || v.is_empty() || v.len() > 1024
                 }))
         {
-            return Err("Pagination invalide. Relancez la recherche.");
+            return Err("Invalid page. Run the search again.");
         }
         Ok(net)
     }
 }
 
+#[derive(Clone, Copy, Serialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Entity {
+    Wallet,
+    Contract,
+    Program,
+    TokenAccount,
+}
+
 #[derive(Serialize, Default)]
 pub struct Page {
     pub items: Vec<Activity>,
+    pub entities: BTreeMap<String, Entity>,
     pub next: Cursors,
     pub warnings: Vec<String>,
 }

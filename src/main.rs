@@ -30,7 +30,8 @@ struct App {
 
 async fn config() -> Json<Value> {
     Json(
-        json!({"networks":NETWORKS,"cases":*cases::CASES,"examples":{
+        json!({"networks":NETWORKS,"solanaId":domain::SOLANA,"cases":*cases::CASES,"examples":{
+            "solana":{"wallet":demo::sol_key(1),"token":domain::SOL_USDC,"transaction":demo::sol_signature(3),"split":demo::sol_signature(3)},
             "wallet":demo::WALLET, "token":demo::USDC,"transaction":demo::hash(1),"split":demo::hash(32)
         }}),
     )
@@ -58,7 +59,7 @@ async fn activity(State(app): State<App>, Json(mut q): Json<Query>) -> Response 
             Err(_) => {
                 return error(
                     StatusCode::GATEWAY_TIMEOUT,
-                    "Délai dépassé. Réessayez sur un seul réseau.",
+                    "Request timed out. Try searching a single network.",
                 );
             }
         }
@@ -73,10 +74,7 @@ async fn branches(State(app): State<App>, Json(mut q): Json<Query>) -> Response 
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
     if q.trace.is_none() || q.trace.as_ref().is_some_and(|t| t.backward) || q.pages.is_some() {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "Sélectionnez un transfert à suivre.",
-        );
+        return error(StatusCode::BAD_REQUEST, "Select a transfer to follow.");
     }
     match tokio::time::timeout(
         Duration::from_secs(60),
@@ -88,7 +86,7 @@ async fn branches(State(app): State<App>, Json(mut q): Json<Query>) -> Response 
         Ok(Err(e)) => error(StatusCode::BAD_GATEWAY, e),
         Err(_) => error(
             StatusCode::GATEWAY_TIMEOUT,
-            "Le calcul a dépassé une minute. Réessayez plus tard.",
+            "The calculation took more than a minute. Try again later.",
         ),
     }
 }
@@ -152,6 +150,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/branches.js",
             asset!("text/javascript; charset=utf-8", "branches.js"),
+        )
+        .route(
+            "/report.js",
+            asset!("text/javascript; charset=utf-8", "report.js"),
+        )
+        .route(
+            "/pdf.js",
+            asset!("text/javascript; charset=utf-8", "pdf.js"),
+        )
+        .route(
+            "/jspdf.umd.min.js",
+            asset!("text/javascript; charset=utf-8", "assets/jspdf.umd.min.js"),
+        )
+        .route(
+            "/inter-regular.ttf",
+            asset!("font/ttf", "assets/inter-regular.ttf"),
+        )
+        .route(
+            "/inter-bold.ttf",
+            asset!("font/ttf", "assets/inter-bold.ttf"),
         )
         .route("/inter.woff2", asset!("font/woff2", "assets/inter.woff2"))
         .route(

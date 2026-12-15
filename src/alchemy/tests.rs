@@ -2,7 +2,7 @@ use super::*;
 use crate::demo::{USDC, WALLET, hash};
 use axum::{Json, Router, routing::post};
 
-fn query(kind: Kind) -> Query {
+pub(super) fn query(kind: Kind) -> Query {
     Query {
         kind,
         value: WALLET.into(),
@@ -60,12 +60,19 @@ fn reply(req: &Value) -> Value {
         "eth_getTransactionReceipt" => receipt(p.as_str().unwrap()),
         "eth_getBlockByNumber" => json!({"timestamp":"0x2b","hash":hash(99)}),
         "alchemy_getTokenMetadata" => json!({"symbol":"USDC","decimals":6}),
+        "eth_getCode" if p == WALLET => json!("0x"),
+        "eth_getCode" if p == USDC => json!("0x60806040"),
+        "eth_getCode" => json!(format!("0xef0100{}", &WALLET[2..])),
+        "getTransaction"
+        | "getTokenAccountsByOwner"
+        | "getSignaturesForAddress"
+        | "getMultipleAccounts" => super::solana::tests::rpc_reply(req),
         _ => return json!({"error":{"code":-32602,"message":"ConfidentialURL/NotARealKey"}}),
     };
     json!({"jsonrpc":"2.0","id":req["id"],"result":result})
 }
 
-async fn mock(client: &Client) -> Rpc<'_> {
+pub(super) async fn mock(client: &Client) -> Rpc<'_> {
     let app = Router::new().route(
         "/",
         post(|Json(req): Json<Value>| async move {
@@ -131,7 +138,7 @@ fn filters_match_chain_and_asset() {
     assert_eq!(p["category"], json!(["erc20"]));
     assert!(p["toAddress"].is_null());
     let mut q = query(Kind::Wallet);
-    for n in NETWORKS {
+    for n in NETWORKS.into_iter().filter(|n| n.id != SOLANA) {
         let p = transfer_params(n, &q, "in");
         assert_eq!(p["toAddress"], WALLET);
         assert_eq!(
@@ -154,4 +161,41 @@ fn filters_match_chain_and_asset() {
     assert_eq!(p["order"], "asc");
     assert_eq!(p["fromBlock"], "0x2a");
     assert_eq!(p["contractAddresses"], json!([USDC]));
+}
+
+#[tokio::test]
+async fn bnb_history_and_transaction_use_bsc_units() {
+    crate::setup_tls();
+    let client = Client::builder().no_proxy().build().unwrap();
+    let rpc = mock(&client).await;
+    let net = network(56).unwrap();
+    let page = transaction(&rpc, net, &hash(1)).await.unwrap();
+    let tx = &page.items[0];
+    assert_eq!(tx.chain, 56);
+    assert_eq!(tx.moves[0].symbol, "BNB");
+    assert_eq!(tx.moves[0].decimals, Some(18));
+    let mut q = query(Kind::Token);
+    q.chain = 56;
+    q.value = USDC.into();
+    let tokens = history(&rpc, net, &q).await.unwrap();
+    assert_eq!(tokens.items[0].chain, 56);
+    assert_eq!(tokens.items[0].moves[0].token.as_deref(), Some(USDC));
+}
+
+#[tokio::test]
+async fn classification_uses_code_and_keeps_delegated_accounts() {
+    crate::setup_tls();
+    let client = Client::builder().no_proxy().build().unwrap();
+    let rpc = mock(&client).await;
+    let mut page = Page::default();
+    let delegated = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    classify_evm(
+        &rpc,
+        &[WALLET.into(), USDC.into(), delegated.into()],
+        &mut page,
+    )
+    .await;
+    assert_eq!(page.entities[USDC], Entity::Contract);
+    assert_eq!(page.entities[WALLET], Entity::Wallet);
+    assert_eq!(page.entities[delegated], Entity::Wallet);
 }

@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 axum = "0.8"
+bs58 = "0.5"
 hex = "0.4"
 num-bigint = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }

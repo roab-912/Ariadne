@@ -35,6 +35,7 @@ struct Merge {
 #[derive(Serialize, Default)]
 pub struct Flow {
     edges: Vec<Edge>,
+    entities: BTreeMap<String, Entity>,
     merges: Vec<Merge>,
     warnings: Vec<String>,
 }
@@ -69,12 +70,13 @@ impl Flow {
 
     fn distribute(&mut self, mut page: Page, q: &Query, credits: Vec<Credit>, depth: u8) {
         page.restrict(q);
+        self.entities.append(&mut page.entities);
         for warning in page.warnings {
             self.warn(&warning);
         }
         if !page.next.is_empty() {
             self.warn(
-                "D’autres mouvements existent. Seule la première page par adresse est analysée.",
+                "More transfers are available. Only the first page for each address was analyzed.",
             );
         }
         // Keep provider order for multiple logs in a transaction.
@@ -154,9 +156,9 @@ pub async fn follow(
     mut q: Query,
     now: u64,
 ) -> Result<Flow, &'static str> {
-    let anchor = q.trace.as_ref().ok_or("Transfert initial manquant.")?;
+    let anchor = q.trace.as_ref().ok_or("Missing initial transfer.")?;
     if anchor.backward || q.pages.is_some() {
-        return Err("Choisissez un transfert à suivre.");
+        return Err("Choose a transfer to follow.");
     }
     let mut flow = Flow::default();
     let credits = vec![Credit {
@@ -193,14 +195,14 @@ pub async fn follow(
         }
     }
     if branches.len() > MAX_RECIPIENTS {
-        flow.warn("Seuls les six premiers destinataires sont suivis à la deuxième étape.");
+        flow.warn("Only the first six recipients are followed in the second step.");
     }
     for (address, trace, credits) in branches.into_iter().take(MAX_RECIPIENTS) {
         q.value = address;
         q.trace = Some(trace);
         match outgoing(client, net, &q, now).await {
             Ok(page) => flow.distribute(page, &q, credits, 2),
-            Err(message) => flow.warn(&format!("Branche {} incomplète. {message}", q.value)),
+            Err(message) => flow.warn(&format!("Incomplete path through {}. {message}", q.value)),
         }
     }
     flow.identify_merges();

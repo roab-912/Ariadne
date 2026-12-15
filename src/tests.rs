@@ -1,16 +1,17 @@
 use super::*;
-use crate::domain::{Kind, NETWORKS, Trace, is_hex};
+use crate::domain::{Kind, NETWORKS, SOL_USDC, SOLANA, Trace, is_base58, is_hex};
 
 const NOW: u64 = 1780000000;
 fn query() -> Query {
-    serde_json::from_value(json!({"chain":10,"value":demo::WALLET,"kind":"wallet","demo":true}))
+    serde_json::from_value(json!({"chain":56,"value":demo::WALLET,"kind":"wallet","demo":true}))
         .unwrap()
 }
 
 #[test]
 fn validate_network_addresses_and_keys() {
     let mut q = query();
-    for net in NETWORKS {
+    assert!(domain::network(10).is_none());
+    for net in NETWORKS.into_iter().filter(|n| n.id != SOLANA) {
         q.chain = net.id;
         assert_eq!(q.validate().unwrap().id, net.id);
         assert!(is_hex(net.spoke, 20));
@@ -62,12 +63,13 @@ fn trace_query() -> Query {
 fn strictly_ordered_same_asset_candidates_in_both_directions() {
     let mut q = trace_query();
     let mut page = demo::load(&q, NOW);
-    q.trace.as_mut().unwrap().limit = "20000000".into();
+    q.trace.as_mut().unwrap().limit = "20000000000000000000".into();
     page.restrict(&q);
     assert_eq!(page.items.len(), 2);
     for tx in &page.items {
-        assert_eq!(tx.moves[0].ceiling.as_deref(), Some("20000000"));
-        assert_eq!(tx.moves[0].raw, "50000000");
+        assert_eq!(tx.moves[0].ceiling.as_deref(), Some("20000000000000000000"));
+        assert_eq!(tx.moves[0].raw, "50000000000000000000");
+        assert_eq!(tx.moves[0].decimals, Some(18));
     }
     let trace = q.trace.as_mut().unwrap();
     trace.backward = true;
@@ -107,8 +109,14 @@ async fn split_and_join_conserve_value_even_when_the_anchor_is_capped() {
     setup_tls();
     let client = Client::new();
     for (limit, allocated) in [
-        ("100000000", vec!["50000000", "50000000"]),
-        ("61000000", vec!["50000000", "11000000"]),
+        (
+            "100000000000000000000",
+            vec!["50000000000000000000", "50000000000000000000"],
+        ),
+        (
+            "61000000000000000000",
+            vec!["50000000000000000000", "11000000000000000000"],
+        ),
     ] {
         let mut q = trace_query();
         q.trace.as_mut().unwrap().limit = limit.into();
@@ -128,4 +136,39 @@ async fn split_and_join_conserve_value_even_when_the_anchor_is_capped() {
             assert_eq!(amounts, allocated);
         }
     }
+}
+
+#[tokio::test]
+async fn solana_base58_preserves_case_and_supports_same_mint_tracing() {
+    let mut q = query();
+    q.chain = SOLANA;
+    assert!(q.validate().is_err());
+    q.value = demo::sol_key(1);
+    let net = q.validate().unwrap();
+    assert_eq!(q.value, demo::sol_key(1));
+    let tx = demo::load(&q, NOW).items.remove(2);
+    assert!(is_base58(&tx.hash, 64));
+    assert_eq!(tx.moves[0].token.as_deref(), Some(SOL_USDC));
+    q.trace = Some(Trace {
+        hash: tx.hash,
+        block: tx.block,
+        index: None,
+        backward: false,
+        token: Some(SOL_USDC.into()),
+        limit: tx.moves[0].raw.clone(),
+    });
+    assert!(q.validate().is_ok());
+    let mut invalid = query();
+    invalid.chain = SOLANA;
+    invalid.kind = Kind::Transaction;
+    invalid.value = demo::sol_signature(3);
+    assert!(invalid.validate().is_ok());
+    invalid.value = demo::sol_key(2);
+    assert!(invalid.validate().is_err());
+    invalid.value = "0".repeat(88);
+    assert!(invalid.validate().is_err());
+    setup_tls();
+    let flow = flow::follow(&Client::new(), net, q, NOW).await.unwrap();
+    let result = serde_json::to_value(flow).unwrap();
+    assert_eq!(result["merges"][0]["amount"], "100000000");
 }
