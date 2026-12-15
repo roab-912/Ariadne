@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f8f9fa" />
+    <title>Ariadne · Explorateur de flux</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M3 27 14 5Q16 1 18 5L29 27M9 16H20L14 27H4' fill='none' stroke='%23fa572c' stroke-width='4'/%3E%3C/svg%3E"
+    />
+    <link rel="preload" href="/inter.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <div class="wrap top-inner">
+        <a class="brand" href="/" aria-label="Ariadne, accueil">
+          <svg width="37" height="37" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+            <path
+              d="M3 33 16.9 6.7a3.5 3.5 0 0 1 6.2 0L37 33M9.3 21h14.2L17 33H3"
+              stroke="currentColor"
+              stroke-width="4.25"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+            />
+            <circle cx="27.6" cy="33" r="2.65" fill="currentColor" /></svg
+          >Ariadne
+        </a>
+        <nav aria-label="Navigation principale">
+          <button data-do="home" class="selected"><i data-icon="compass"></i>Explorateur</button>
+          <button data-do="history"><i data-icon="history"></i>Historique</button>
+          <button data-do="favorites"><i data-icon="star"></i>Favoris</button>
+        </nav>
+        <div class="tools">
+          <button id="mode" data-do="mode" class="mode"></button>
+          <button data-do="keys" class="outline key-button"><i data-icon="key"></i>Clés API</button>
+          <button
+            data-do="guide"
+            class="icon-btn guide"
+            aria-label="Guide d’utilisation"
+            title="Guide d’utilisation"
+          >
+            <i data-icon="help"></i>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <form id="search" autocomplete="off">
+        <div class="search-panel">
+          <div class="dropdown">
+            <button type="button" class="chooser" id="kind" data-do="kind" aria-expanded="false"></button>
+            <div class="menu" id="kindMenu" hidden></div>
+          </div>
+          <div class="field">
+            <i data-icon="search"></i>
+            <input
+              required
+              id="query"
+              aria-label="Adresse du wallet"
+              spellcheck="false"
+              maxlength="80"
+              autocapitalize="off"
+            />
+            <button type="button" data-do="clear" class="icon-btn" aria-label="Effacer la recherche">
+              <i data-icon="x"></i>
+            </button>
+          </div>
+          <div class="dropdown net-select">
+            <button
+              type="button"
+              class="chooser"
+              id="network"
+              data-do="network"
+              aria-expanded="false"
+            ></button>
+            <div class="menu" id="networkMenu" hidden></div>
+          </div>
+          <button class="primary" type="submit" id="submit">Tracer<i data-icon="arrow"></i></button>
+        </div>
+        <div id="search-error" role="alert" hidden></div>
+      </form>
+      <div id="case-bar" hidden></div>
+      <div id="path" hidden></div>
+      <div class="layout">
+        <section id="explorer" aria-label="Fil des transactions">
+          <div class="heading" id="heading"></div>
+          <div class="filters" id="filters"></div>
+          <div id="notice" role="status"></div>
+          <div id="feed"><div class="empty">Chargement du fil…</div></div>
+        </section>
+        <aside>
+          <section class="panel map-panel">
+            <div class="panel-title">
+              <h2>Carte des flux</h2>
+              <button
+                data-do="expand"
+                class="icon-btn"
+                title="Agrandir la carte"
+                aria-label="Agrandir la carte"
+              >
+                <i data-icon="expand"></i>
+              </button>
+            </div>
+            <div id="graph"></div>
+          </section>
+          <section class="panel" id="breakdown"></section>
+          <section class="panel" id="evolution"></section>
+        </aside>
+      </div>
+    </main>
+    <dialog id="dialog" aria-labelledby="modal-title"></dialog>
+    <div id="tooltip" role="tooltip" hidden></div>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>
