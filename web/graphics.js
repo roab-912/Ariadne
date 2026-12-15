@@ -143,7 +143,7 @@ export function flowBadge(link, point) {
   const label = address
     ? `${direction} · ${esc(protocol || short(address))}`
     : `${short(from)} → ${short(to)}`
-  const hint = `Flow ${number} · ${label} · View ${txs.size === 1 ? 'transaction' : txs.size + ' transactions'}`
+  const hint = `${link.scope || 'Map'} link ${number} · ${label} · View ${txs.size === 1 ? 'transaction' : txs.size + ' transactions'}`
   const style = point ? `style="left:${point.x}%;top:${point.y}%;--angle:${point.angle}deg"` : ''
   return `<button type="button" class="flow-badge ${flow} ${point ? 'marker' : ''}" data-do="flow" data-number="${number}" ${style} title="${hint}" aria-label="${hint}"><span>${number}</span></button>`
 }
@@ -216,7 +216,7 @@ export function diagram(nodes, root, kind) {
   const above = coords.some(([x, y]) => x === 195 && y > 145)
   return `<div class="map"><svg viewBox="0 0 390 290" aria-hidden="true" preserveAspectRatio="none">
     ${edges.map((e) => e.path).join('')}</svg>
-    ${nodes.every((n) => n.parent || n.detached) ? '' : `<button class="map-center ${above ? 'above' : ''}" data-do="center" title="Open ${root}"><span>${icon(roles[kind][1], 28)}</span><b>${short(root)}${roleTag(kind, true)}</b></button>`}
+    ${nodes.every((n) => n.parent || n.detached) ? '' : `<button class="map-center ${above ? 'above' : ''}" data-do="center" title="Open ${root}"><span>${icon(roles[kind][1], 28)}</span><b>${short(root)} ${roleTag(kind, true)}</b></button>`}
     ${edges.map((e) => e.badge).join('')}
     ${nodes
       .map((node, k) => {
@@ -228,9 +228,9 @@ export function diagram(nodes, root, kind) {
           : ['wallet', 'address', 'mixed'].includes(node.role)
             ? avatar(node.address, 33)
             : icon(glyph, 23)
-        return `<button type="button" class="map-node ${label}" data-do="node" data-value="${node.address}" data-chain="${node.chain}" ${node.number ? `data-number="${node.number}"` : ''} style="left:${x / 3.9}%;top:${y / 2.9}%" title="${type} · Open feed for ${node.address}" aria-label="Explore ${esc(node.protocol || short(node.address))} · ${type}">
+        return `<button type="button" class="map-node ${label}" data-do="node" data-value="${node.address}" data-chain="${node.chain}" ${node.number ? `data-number="${node.number}"` : ''} style="left:${x / 3.9}%;top:${y / 2.9}%" title="${type} · Open feed for ${node.address}">
         <span>${symbol}</span>
-        <b>${esc(node.protocol || short(node.address))}${roleTag(node.role)}</b></button>`
+        <b>${esc(node.protocol || short(node.address))} ${roleTag(node.role)}</b></button>`
       })
       .join('')}
   </div>

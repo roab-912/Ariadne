@@ -14,13 +14,13 @@
 
 ![The Ronin case opens with a transaction feed on the left and a numbered flow map on the right.](images/ronin-feed.png)
 
-Look for **All 20** above the feed. Each card represents one transaction, which can include several transfers. Times follow your browser’s time zone.
+Choose **View case flow** for an overview, or look for **Showing 20 of 20 transactions** above the feed. Each card represents one transaction, which can include several transfers. Times follow your browser’s time zone.
 
 > The archive covers selected transactions from March 23, 2022. You can complete this investigation without an API key or a connected wallet.
 
 ## Find a withdrawal on the map
 
-The center of the map is the address under review. Each numbered arrow groups transactions between two points. On mobile, select **Map** next to the feed title.
+The center of the map is the address under review. Each numbered arrow groups transactions between two points. On mobile, select **Map**. From the top of the page, press **Tab** then **Enter** to open the map with the keyboard.
 
 1. Click **1** between Ronin Bridge and the central account. You’ll see withdrawals of 173,600 ETH and 25,500,000 USDC.
 2. Select **25,500,000 USDC**. Under **Transfers in this feed**, find the two addresses linked by an arrow.
@@ -30,11 +30,11 @@ The center of the map is the address under review. Each numbered arrow groups tr
 
 Select **Explorer** to check [the transaction on Etherscan](https://etherscan.io/tx/0xed2c72ef1a552ddaec6dd1f5cddf0b59a8f37f82bdda5257d9c7c37db7bb9b08). Its public identifier stays the same even when the order of the feed changes. This link requires internet access.
 
-> Click an address to open its feed. **Back** restores the previous feed and filters. Press **Esc** to return to the previous dialog or close the current one.
+> Click an address to open its feed. Use **Back** in the app or your browser to restore the previous feed and filters. Press **Esc** to return to the previous dialog or close the current one.
 
 ## Follow both paths
 
-In the details for the 25,500,000 USDC withdrawal, select **Follow funds**. Five outgoing transfers appear. Select **Back**, then **View flow** in the Ronin Bridge banner.
+In the details for the 25,500,000 USDC withdrawal, select **Later transfers**. Five outgoing transfers appear. Select **Back**, then **View case flow**. The case follows trades into ETH. The separate **Trace USDC · 2 steps** diagram stops at the three contracts that received USDC.
 
 ![The orange lines show USDC going to two accounts. The green lines show ETH sent back to the main account.](images/ronin-flow.png)
 
@@ -53,7 +53,7 @@ Click an arrow or expand the rows below the diagram to examine the transactions.
 
 ## Trace a merge on Solana
 
-Open **?**, scroll to **Splits and merges** and select **Solana exercise**. Below the map, select **Trace 100 USDC**. On a small screen, open **Map** first.
+Select **Try the 100 USDC exercise** in the Ronin banner. Choose **Solana**, then **Trace 100 USDC** above the feed. Swipe or use the arrow buttons to see a wide diagram. The list below it gives each destination and amount.
 
 ![The recipient splits 100 USDC into two transfers of 50 USDC. Both paths lead to one address.](images/solana-exercise.png)
 
@@ -63,11 +63,11 @@ One account receives 100 USDC. It sends 50 USDC to each of two other accounts. B
 
 | Control | Question it answers |
 | --- | --- |
-| **Trace source** | What did the sender receive before this payment? |
-| **Follow funds** | What did the recipient send after receiving this payment? |
-| **Trace flow** | Which early outgoing transfers could reach the same address within two steps? |
+| **Earlier receipts** | What did the sender receive before this payment? |
+| **Later transfers** | What did the recipient send after receiving this payment? |
+| **Trace USDC · 2 steps** | Which early outgoing transfers could reach the same address within two steps? |
 
-All three tools follow the same asset on the same network. A **path limit** is the most that could come from the original amount. If two paths each have a limit of 70 USDC and you started with 100, you cannot conclude that you traced 140 USDC.
+All three tools follow one asset on one network. The trace button names the selected asset. A **path limit** is the most that could come from the original amount. If two paths each have a limit of 70 USDC and you started with 100, you cannot conclude that you traced 140 USDC.
 
 > This exercise uses simulated data. A real account may spend funds it already held. The diagram shows one possible path.
 
@@ -77,7 +77,7 @@ The badge at the top right shows the data source. **Historical case** means the 
 
 1. Create an app in the [Alchemy dashboard](https://dashboard.alchemy.com/) and enable the networks you want to search.
 2. Open **API keys** in Ariadne. Enter a shared key or expand **Keys by network**. A network-specific key takes priority over the shared key. Select **Save**.
-3. Choose a search type and network. Paste a public reference and select **Trace**. To look up the current case reference online, click the source badge and choose **Search live**.
+3. Under **Start an investigation**, choose a type and network. Paste a public reference or select **Use case address** to copy the main Ronin address. Select **Search live**.
 
 ![The API keys dialog has a shared key field and an expandable section for each network.](images/api-keys.png)
 
@@ -110,20 +110,20 @@ Hover over a badge or the **ⓘ** symbol to read a definition. You can also use 
 
 ![A tooltip explains what a liquidity pool does in a simulated transaction.](images/liquidity.png)
 
-**Try it.** Open **?** and select the **BNB Smart Chain exercise**. Stay in the multi-network feed, choose **Liquidity** and hover over the **ⓘ** next to **Liquidity added (LP)**.
+**Try it.** Open **Try the 100 USDC exercise** and select **BNB Smart Chain**. Stay in the multi-network feed, choose **Liquidity** and hover over the **ⓘ** next to **Liquidity added (LP)**.
 
-> Filters can change the arrow numbers. One arrow may represent several transfers. Each flow diagram has its own numbering.
+> Each diagram numbers its links separately. **Map link 1** groups the two withdrawals. **Case link 1** shows the payments to account A. Filters can change map numbers.
 
 ## Prepare a PDF report
 
-To reproduce the full example, click the source badge at the top right and select **Open the Ronin case**. Check that the feed shows **All 20**.
+To reproduce the full example, click the source badge at the top right and select **Open the Ronin case**. Check that the feed shows **20 of 20 transactions**.
 
 ### Choose what to include
 
-1. Select **All** or a category. **Swaps** keeps six trades in this case. The number beside **All** is the transaction count before the category filter.
+1. Select **All** or a category. **Swaps** keeps six trades in this case. The count changes to **Showing 6 of 20 transactions**.
 2. Open **Filters** to narrow results by network, asset, date or another address involved in the transfer, called the *counterparty*. An asset filter keeps the whole transaction, including the other asset in a trade.
 3. For live data, use **Load more** if needed and read the warnings. The report includes all loaded transactions that pass the filters, including those below the visible part of the page.
-4. Choose **PDF report** next to **Filters**, or **PDF** on mobile. Open the file in your browser’s downloads.
+4. Check the count on the **PDF** button, then select it. Open the file in your browser’s downloads.
 
 ### Check the report
 
@@ -148,7 +148,7 @@ The browser builds the PDF locally. It excludes API keys and includes the public
 | The browser cannot connect | Keep the terminal open and check the local address it prints. Open `http://127.0.0.1:8787`. If Ariadne is already using that port, open the running instance. |
 | A search asks for a key | You started a live search. To return to the archive, close the dialog, click the source badge and select **Open the Ronin case**. |
 | Alchemy rejects the key | Check the enabled networks and the key for the selected network. A network key overrides the shared key. If you hit the rate limit, wait before retrying. |
-| The feed is empty | Select **All**, reset filters and verify the network and reference. A seven-day filter excludes the 2022 case. |
+| The feed is empty | Select **All**, reset filters and verify the network and reference. For the March 2022 case, choose **Entire loaded feed**. |
 | An address is missing from the map | The main map shows up to six counterparties. Open the transaction details for the other addresses. |
 | The report button is disabled | Wait for loading to finish. At least one transaction must be visible. |
 | A Solana transfer is missing | If you have the signature, select **Transaction**. Wallet and token searches may miss closed token accounts or transfers that omit the mint address. |

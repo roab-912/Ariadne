@@ -74,9 +74,9 @@ Pages start with the most recent signatures. Earlier outgoing transfers may fall
 
 ## How tracing works
 
-**Follow funds** and **Trace source** explore one step at a time for the same asset and network. Each path has its own upper limit. Paths can overlap, so adding their limits can double count funds. The trail above the feed takes you back to earlier results.
+**Later transfers** and **Earlier receipts** explore one step at a time for the same asset and network. Each path has its own upper limit. Paths can overlap, so adding their limits can double count funds. The trail above the feed takes you back to earlier results.
 
-**Trace flow** allocates the starting amount to the earliest compatible outgoing transfers over two steps. An outgoing transfer consumes at most the available credit. A later receipt can never fund an earlier transfer. The [flow engine](../src/flow.rs) groups multiple payments to the same intermediary and detects shared recipients. It examines the first page for the starting address and up to six intermediaries. Existing balances mean the result is a hypothesis. The dedicated Ronin view uses documented swaps to show the two assets on separate scales.
+The **Trace** button names the selected asset and the two-step limit. It allocates the starting amount to the earliest compatible outgoing transfers over two steps. An outgoing transfer consumes at most the available credit. A later receipt can never fund an earlier transfer. The [flow engine](../src/flow.rs) groups multiple payments to the same intermediary and detects shared recipients. It examines the first page for the starting address and up to six intermediaries. Existing balances mean the result is a hypothesis. The dedicated Ronin view uses documented swaps to show the two assets on separate scales.
 
 ### Interpreting results
 
@@ -87,11 +87,13 @@ Pages start with the most recent signatures. Earlier outgoing transfers may fall
 - The main map shows up to six counterparties, selected by interaction frequency. Links are numbered by their first visible transaction. Filters or newly loaded pages can change those numbers.
 - The PDF summary may show confirmed amounts received and sent for the most frequently transferred asset at an address. Totals exclude fees and keep networks, asset identifiers and decimal scales separate. The timeline orders transactions from oldest to newest even if the feed is reversed.
 
+The PDF writer records headings, paragraphs, links and transfer figures in reading order. Each transfer figure includes a description of its sender, recipient and amount. Decorative elements and repeated headers and footers are marked as artifacts.
+
 ## API keys and local data
 
 The browser holds keys in memory. For each live query it sends the relevant key in the request body to the local server. The server contacts the configured Alchemy host over HTTPS. The client disables redirects and maps errors to local messages to keep URLs containing a key out of the response.
 
-Reloading the page clears keys and tab history. Favorites persist in browser storage. PDF reports include public addresses, transaction identifiers and search paths. The server is intended for a trusted local machine. Explorer links open external services.
+Browser Back and Forward restore feeds, filters and scroll positions from memory within the current page session. The browser history entry holds only a session identifier and a visit index. Completed searches reopen without another provider request. Reloading the page clears keys and the in-memory results. Favorites persist in browser storage. PDF reports include public addresses, transaction identifiers and search paths. The server is intended for a trusted local machine. Explorer links open external services.
 
 ## Check a change
 
@@ -101,7 +103,7 @@ cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-The Rust suite includes local RPC fixtures. The optional browser suite requires Node.js, Playwright and Chromium. Stop any running Ariadne instance first. The script starts and stops its own debug server on port 8787.
+The [usability review and implementation checks](ux-review.md) cover keyboard navigation, narrow layouts, contrast and report scope. The Rust suite includes local RPC fixtures. The optional browser suite requires Node.js, Playwright and Chromium. Stop any running Ariadne instance first. The script starts and stops its own debug server on port 8787.
 
 ```sh
 cargo build --locked

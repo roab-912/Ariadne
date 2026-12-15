@@ -226,6 +226,47 @@ dialog.addEventListener('click', (e) => {
   }
 })
 
+function updateSubmit() {
+  const button = $('#submit')
+  const needsKey = !sampleInput && !canQuery({ chain }, keys)
+  $('#search-toggle span').textContent = needsKey ? 'Key required' : 'Live search'
+  $('#search-title').textContent = sampleInput ? 'Explore simulated data' : 'Start an investigation'
+  $('[data-do="live"]').hidden = !active.q.overview
+  button.className = offline(active.q) ? 'outline' : 'primary'
+  button.innerHTML = sampleInput
+    ? 'Run exercise'
+    : needsKey
+      ? 'Search live · Key required'
+      : 'Search live' + icon('arrow', 17)
+  field.removeAttribute('aria-invalid')
+  field.removeAttribute('aria-describedby')
+  $('#search-error').hidden = true
+}
+
+function setupPanning(content) {
+  const area = content.querySelector('.branch-scroll')
+  if (!area) return
+  area.insertAdjacentHTML(
+    'beforebegin',
+    `<div class="pan-controls" hidden>
+    <button class="outline" aria-label="Scroll diagram left" data-do="pan" data-value="-1">${icon('back')}</button>
+    <span>Swipe or use the arrows</span>
+    <button class="outline" aria-label="Scroll diagram right" data-do="pan" data-value="1">${icon('arrow')}</button>
+  </div>`
+  )
+  const controls = area.previousElementSibling
+  function updatePan() {
+    const end = area.scrollWidth - area.clientWidth
+    controls.hidden = end < 2
+    controls.firstElementChild.disabled = area.scrollLeft < 1
+    controls.lastElementChild.disabled = area.scrollLeft >= end - 1
+  }
+  const observer = new ResizeObserver(updatePan)
+  observer.observe(area)
+  area.addEventListener('scroll', updatePan)
+  dialog.addEventListener('close', () => observer.disconnect(), { once: true })
+}
+
 function updateSearch() {
   const net = nets.get(chain)
   const stack = `<span class="overlap">${[1, 42161, 137].map((id) => chainLogo(id, 21)).join('')}</span>`
@@ -265,8 +306,21 @@ function updateSearch() {
           }
   )[kind]
   field.setAttribute('aria-label', field.placeholder)
-  $('#search-error').hidden = true
+  updateSubmit()
 }
+
+// Browser entries contain only a tab-local index. Keep results and filters in memory.
+const visits = []
+let visitIndex = -1
+const session = performance.timeOrigin
+window.history.scrollRestoration = 'manual'
+window.addEventListener('popstate', ({ state }) => {
+  const item = state?.session === session && visits[state.index]
+  if (!item) return
+  visitIndex = state.index
+  path = visits.slice(visitIndex - item.depth, visitIndex)
+  start(item.q, true, item)
+})
 
 function start(q, drill = false, previous = null) {
   if (!previous && !offline(q) && !canQuery(q, keys)) {
@@ -288,24 +342,34 @@ function start(q, drill = false, previous = null) {
   }
   item.abort = new AbortController()
   if (!drill) path = []
+  if (!previous) {
+    item.depth = path.length
+    visitIndex++
+    visits.splice(visitIndex, visits.length - visitIndex, item)
+    const method = visitIndex === 0 ? 'replaceState' : 'pushState'
+    window.history[method]({ session, index: visitIndex }, '')
+  }
   path.push(item)
   active = item
   filters = item.filters || defaults(q)
   kind = q.kind
   chain = q.chain
-  field.value = q.value
+  field.value = q.overview ? '' : q.value
+  $('#search-toggle').hidden = !q.overview
+  $('#search-toggle').setAttribute('aria-expanded', 'false')
   sampleInput = q.demo
   updateSearch()
   const entry = reference(q)
   history = [entry, ...history.filter((h) => !same(h, entry))].slice(0, 30)
-  if (previous) render()
-  else load(item, false)
+  if (previous && !item.loading) render()
+  else load(item, !!item.more)
   window.scrollTo(0, item.scroll || 0)
 }
 
 async function load(state, more) {
   const { q, abort, items, warnings, pages, errors } = state
   state.loading = true
+  state.more = more
   render()
   const ids = more ? [...pages.keys()] : q.chain ? [q.chain] : [...evmIds]
   // Bound concurrency for multi-network searches.
@@ -363,14 +427,23 @@ function openCase(id) {
   const c = cases.find((c) => c.id === id)
   start({ kind: 'wallet', value: c.wallet, chain: 1, demo: false, case_id: id, overview: true })
 }
+const exercises = `<p>Follow a simulated 100 USDC transfer. Two payments of 50 USDC reach the same account. No key needed.</p>
+  <div class="exercise-choices">
+    <button class="outline" data-do="demo">${chainLogo(56)}BNB Smart Chain ${icon('right', 16)}</button>
+    <button class="outline" data-do="demo" data-value="${solanaId}">${chainLogo(solanaId)}Solana ${icon('right', 16)}</button>
+  </div>`
+
 function library() {
   const [c] = cases
   modal(
-    'The Ronin Bridge attack',
-    `<p>${c.date} · Ethereum</p>
-    <p>Follow two bridge withdrawals, the split between two accounts and the trades that followed. You can explore all 20 transactions from Blockscout without an API key.</p>
+    'Choose a starting point',
+    `<h3>Explore a case</h3>
+    <p>${c.date} · Ethereum. Follow the Ronin Bridge withdrawals and subsequent trades across 20 archived transactions from Blockscout.</p>
     <button class="outline" data-do="case" data-value="${c.id}">${mark(c.name)}Open the Ronin case ${icon('right', 17)}</button>
-    <div class="actions"><button class="link" data-do="live">Search live</button><button class="outline" data-do="keys">API keys</button></div>`
+    <h3>Try the 100 USDC exercise</h3>${exercises}
+    <h3>Start an investigation</h3>
+    <p>Look up a public wallet, transaction or token using an Alchemy API key.</p>
+    <div class="actions"><button class="link" data-do="new-search">Search live</button><button class="outline" data-do="keys">API keys</button></div>`
   )
 }
 $('#search').addEventListener('submit', (e) => {
@@ -385,6 +458,8 @@ $('#search').addEventListener('submit', (e) => {
         ? `${field.placeholder} · ${kind === 'transaction' ? 64 : 32} bytes required, case-sensitive.`
         : `${field.placeholder} · Enter 0x followed by ${kind === 'transaction' ? 64 : 40} hexadecimal characters.`
     err.hidden = false
+    field.setAttribute('aria-invalid', 'true')
+    field.setAttribute('aria-describedby', 'search-error')
     field.focus()
     return
   }
@@ -392,7 +467,7 @@ $('#search').addEventListener('submit', (e) => {
 })
 field.addEventListener('input', () => {
   sampleInput = false
-  $('#search-error').hidden = true
+  updateSubmit()
   const raw = field.value.trim()
   const bytes = solanaSize(raw)
   const sol = bytes === 32 || bytes === 64
@@ -413,27 +488,37 @@ function render() {
   const c = incident(q)
   const extra = !!(f.chain || f.period || f.asset || f.party || f.order !== defaults(q).order)
   $('#mode').classList.toggle('live', !offline(q))
-  $('#mode').textContent = c ? 'Historical case' : q.demo ? 'Exercise' : 'Alchemy'
-  $('#mode').title = 'Ronin case and live search'
-  $('#case-bar').hidden = !c
-  $('#case-bar').innerHTML = c
-    ? `<button data-do="mode" class="case-name">${mark(c.name, 28)}${c.name}${icon('info', 16)}</button>
-    <div>${c.summary} <a class="link" href="${c.source}" target="_blank" rel="noreferrer">${c.publisher} ${icon('external', 12)}</a></div>
-    ${
-      q.overview
-        ? `<button class="outline" data-do="case-path" ${loading || !items.has('1-' + c.focus) ? 'disabled' : ''}>${icon('graph', 16)}View flow</button>`
-        : `<button class="outline" data-do="case" data-value="${c.id}">Reopen case</button>`
-    }`
-    : ''
-  $('#heading').innerHTML = `<h1>Activity feed</h1>
-    <div class="identity">${q.kind === 'wallet' ? avatar(q.value, 24) : icon(q.kind, 21)}<span class="mono">${short(q.value)}</span>${copy(q.value)}
-      <button class="icon-btn favorite" data-do="favorite" aria-label="${fav ? 'Remove from favorites' : 'Add to favorites'}" aria-pressed="${fav}">${icon('star', 18)}</button>
-    </div>
-    <div class="heading-tools">
-      <button class="outline mobile-map" data-do="expand" aria-label="Flow map">${icon('graph')}Map</button>
-      <button class="outline ${extra ? 'on' : ''}" data-do="filter" aria-label="Filters">${icon('filter', 17)}<span>Filters</span></button>
-      <button class="outline export" data-do="export" aria-label="Download PDF report">${icon('download', 17)}PDF<span> report</span></button>
-    </div>`
+  $('#mode').innerHTML = (c ? 'Historical case' : q.demo ? 'Exercise' : 'Alchemy') + icon('down', 14)
+  $('#mode').title = 'Choose a case, exercise or live search'
+  const exercise = examplesFor(q.chain)
+  active.sampleFlow =
+    q.demo && !q.trace && q.kind === 'wallet' && q.value === exercise.wallet
+      ? [...items.values()].find((tx) => tx.hash === exercise.split)
+      : null
+  const { sampleFlow } = active
+  const banner = $('#case-bar')
+  banner.hidden = !c && !sampleFlow
+  if (c) {
+    banner.innerHTML = `<div class="case-title">${mark(c.name, 34)}<div><span>Explore a case</span><h2 id="case-name">${c.name}</h2></div></div>
+      <div class="case-description">Follow 25.5 million USDC through two accounts and see where the ETH went.
+        <div>20 archived transactions · Analysis by <a class="link" href="${c.source}" target="_blank" rel="noreferrer">${c.publisher} ${icon('external', 12)}</a></div>
+      </div>
+      <div class="case-actions">
+        ${q.overview ? `<button class="primary" data-do="case-path" ${loading || !items.has('1-' + c.focus) ? 'disabled' : ''}>${icon('graph', 17)}View case flow</button>` : `<button class="primary" data-do="case" data-value="${c.id}">Reopen case</button>`}
+        <span>${icon('check', 15)}No key needed</span>
+      </div>
+      <button class="outline" data-do="exercises">Try the 100 USDC exercise ${icon('right', 15)}</button>`
+  } else if (sampleFlow) {
+    banner.innerHTML = `<div class="case-title">${chainLogo(sampleFlow.chain, 34)}<div><span>Practice with simulated data</span><h2 id="case-name">${nets.get(sampleFlow.chain).name}</h2></div></div>
+      <div class="case-description">See how two payments of 50 USDC reach the same account.</div>
+      <button data-do="sample-flow" class="primary">${icon('graph', 17)} Trace 100 USDC</button>
+      <button class="outline" data-do="exercises">Switch exercise ${icon('down', 15)}</button>`
+  } else banner.replaceChildren()
+  $('#subject').innerHTML =
+    `${q.kind === 'wallet' ? avatar(q.value, 24) : icon(q.kind, 21)}<span class="mono" title="${q.value}">${short(q.value)}</span>${copy(q.value)}`
+  $('.favorite').setAttribute('aria-label', fav ? 'Remove from favorites' : 'Add to favorites')
+  $('.favorite').setAttribute('aria-pressed', String(fav))
+  $('.heading-tools [data-do="filter"]').classList.toggle('on', extra)
   const base = [...items.values()].filter(
     (tx) =>
       (!q.fingerprint ||
@@ -451,24 +536,27 @@ function render() {
     .sort((a, b) => (f.order === 'asc' ? 1 : -1) * chronological(a, b))
   updateExport()
   const filterBar = $('#filters')
-  filterBar.innerHTML = Object.entries(categories)
-    .map(
-      ([k, name]) =>
-        `<button data-do="category" aria-pressed="${f.type === k}" data-value="${k}">${name}${k === 'all' ? `<span>${matches.length}</span>` : ''}</button>`
-    )
-    .join('')
+  if (!filterBar.children.length) {
+    filterBar.innerHTML = Object.entries(categories)
+      .map(([k, name]) => `<button data-do="category" data-value="${k}">${name}</button>`)
+      .join('')
+  }
+  for (const button of filterBar.children)
+    button.setAttribute('aria-pressed', String(f.type === button.dataset.value))
+  const status = `Showing ${visible.length} of ${items.size} ${items.size === 1 ? 'transaction' : 'transactions'}`
+  if ($('#result-count').textContent !== status) $('#result-count').textContent = status
   const notes = []
   if (f.party) notes.push(`Counterparty · ${short(f.party)}`)
   if (f.chain) notes.push(nets.get(f.chain).name)
   if (f.asset) notes.push('Selected asset')
-  if (f.period) notes.push(f.period + ' j')
+  if (f.period) notes.push(f.period === 1 ? 'Last 24 hours' : `Last ${f.period} days`)
   if (f.order !== defaults(q).order) notes.push(f.order === 'asc' ? 'Oldest first' : 'Newest first')
   const problems = [...errors]
     .map(([id, e]) => nets.get(id).name + ' · ' + esc(e))
     .concat([...warnings].map(esc))
   $('#notice').innerHTML =
     (extra
-      ? `<div class="note">${notes.join(' · ')} <button class="link" data-do="reset">Reset</button></div>`
+      ? `<div class="note">${notes.join(' · ')} <button class="link" data-do="reset">Reset filters</button></div>`
       : '') +
     (loading ? '<div class="note busy">Loading transactions…</div>' : '') +
     (problems.length
@@ -492,6 +580,14 @@ function render() {
         ? 'Transaction not found.'
         : 'No transfers found.'
   if (extra || f.type !== 'all') empty = 'No transactions match these filters.'
+  if (
+    c &&
+    f.period &&
+    items.size &&
+    ![...items.values()].some((tx) => timestamp(tx) > Date.now() - f.period * 86400000)
+  )
+    empty =
+      'The Ronin case covers March 2022. Choose “Entire loaded feed” to see these archived transactions.'
   if (errors.size && !items.size) empty = 'Data unavailable for this search.'
   nodes = entities(visible, q)
   const roleFor = entityRoles(items.values(), q, active.roles)
@@ -501,7 +597,7 @@ function render() {
     timeline(visible, q, nets, nodes) +
     (!visible.length && !loading
       ? `<div class="empty">${empty}
-      ${extra || f.type !== 'all' ? '<button class="link" data-do="reset">Reset filters</button>' : ''}
+      ${!extra && f.type !== 'all' ? '<button class="link" data-do="reset">Reset filters</button>' : ''}
       ${q.demo && path.length === 1 && !items.size ? '<button class="link" data-do="keys">Explore live data</button>' : ''}</div>`
       : '') +
     (pages.size
@@ -510,13 +606,9 @@ function render() {
     (visible.length
       ? `<footer>${visible.length} transaction${visible.length > 1 ? 's' : ''} · ${c ? 'Historical data from Blockscout' : q.demo ? 'Simulated data' : 'Data from Alchemy'} · Local time</footer>`
       : '')
-  const sampleFlow = q.demo && visible.some((tx) => tx.hash === examplesFor(q.chain).split)
   $('#graph').innerHTML =
     diagram(nodes, q.value, centerRole) +
-    (q.chain === solanaId ? programList(visible, q.value, solanaId) : '') +
-    (sampleFlow
-      ? `<button data-do="sample-flow" class="sample-flow">${icon('graph', 18)}Trace 100 USDC ${icon('arrow', 17)}</button>`
-      : '')
+    (q.chain === solanaId ? programList(visible, q.value, solanaId) : '')
   $('#breakdown').hidden = !visible.length || !!c
   $('#evolution').hidden = !visible.length || !!c
   if (!c && visible.length) {
@@ -542,7 +634,7 @@ function keyDialog(next = null, drill = false) {
       <p>Keys stay in memory in this tab. The local server forwards them only to Alchemy. Never enter a wallet’s private key.</p>
       <p id="key-error" role="alert"></p>
       <div class="actions">${Object.keys(keys).length ? '<button type="button" class="link" data-do="forget">Clear keys</button>' : '<a class="link" target="_blank" rel="noreferrer" href="https://dashboard.alchemy.com/">Open Alchemy ↗</a>'}
-      <button class="primary">${next ? 'Trace' : 'Save'}</button></div>
+      <button class="primary">${next ? 'Search live' : 'Save'}</button></div>
     </form>`
   )
   $('#keyForm').onsubmit = (e) => {
@@ -560,11 +652,13 @@ function keyDialog(next = null, drill = false) {
     if (next) start(next, drill)
     else {
       dialog.close()
-      if (offline(active.q) && field.value === active.q.value) {
+      if (sampleInput) {
         field.value = ''
         sampleInput = false
         field.focus()
       }
+      updateSubmit()
+      $('#search-toggle').setAttribute('aria-expanded', 'true')
       toast('Keys saved for this tab.')
     }
   }
@@ -677,6 +771,7 @@ function details(tx, nested = false) {
       )
       .join('')}
     <h3>${active.q.kind === 'transaction' ? 'Decoded transfers' : 'Transfers in this feed'}</h3>
+    ${tx.moves.length ? '<p class="trace-help">Trace the same asset for up to two steps. Earlier receipts show what the sender received before this payment. Later transfers show what the recipient sent next.</p>' : ''}
     ${
       tx.moves
         .map(
@@ -686,9 +781,9 @@ function details(tx, nested = false) {
       <div class="parties">${addressLink(m.from, tx)} ${icon('arrow', 15)} ${addressLink(m.to, tx)}</div>
       ${m.ceiling ? `<div>Limit ${info('trace')} ${amount(m.ceiling, m.decimals)} ${esc(m.symbol)}</div>` : ''}
       <div class="trace-actions">
-        <button class="outline" data-do="branches" data-idx="${i}" ${/^0x0+$/.test(m.to) ? 'disabled' : ''}>${icon('graph', 15)}Trace flow</button>
-        <button class="outline" data-do="backward" data-idx="${i}" ${/^0x0+$/.test(m.from) ? 'disabled' : ''}>Trace source</button>
-        <button class="outline" data-do="forward" data-idx="${i}" ${/^0x0+$/.test(m.to) ? 'disabled' : ''}>Follow funds ${icon('arrow', 15)}</button>
+        <button class="outline" data-do="branches" data-idx="${i}" ${/^0x0+$/.test(m.to) ? 'disabled' : ''}>${icon('graph', 15)}Trace ${esc(m.symbol)} · 2 steps</button>
+        <button class="outline" data-do="backward" data-idx="${i}" ${/^0x0+$/.test(m.from) ? 'disabled' : ''}>Earlier receipts</button>
+        <button class="outline" data-do="forward" data-idx="${i}" ${/^0x0+$/.test(m.to) ? 'disabled' : ''}>Later transfers ${icon('arrow', 15)}</button>
       </div>
     </div>`
         )
@@ -755,7 +850,7 @@ function openFlow(link) {
     })
     .join('')
   const content = modal(
-    `Flow ${link.number} · ${txs.length} transactions`,
+    `${link.scope || 'Map'} link ${link.number} · ${txs.length} transactions`,
     `<div class="flow-pair ${link.flow}">${short(source)} <span>${arrow}</span> ${name}</div>${rows}`,
     'flow-list',
     true
@@ -793,9 +888,10 @@ async function showBranches(tx, m) {
   }
   const abort = new AbortController()
   modal(
-    'Fund flow',
+    `${esc(m.symbol)} only · 2 steps`,
     '<div class="empty" role="status">Looking for outgoing transfers and common recipients…</div>',
-    'branches'
+    'branches',
+    true
   )
   dialog.addEventListener('close', () => abort.abort(), { once: true })
   const content = $('dialog .content')
@@ -807,6 +903,7 @@ async function showBranches(tx, m) {
       signal: abort.signal,
     })
     const data = await res.json()
+    if (!content.isConnected) return
     if (res.ok && args.case_id) data.warnings.push('This archive covers only the transfers in this case.')
     if (res.ok) {
       const observed = new Map(active.roles)
@@ -815,6 +912,7 @@ async function showBranches(tx, m) {
       const { html, links } = branchView(data, tx, m, nets.get(chain), demo, roleFor)
       content.innerHTML = html
       content.links = links
+      setupPanning(content)
     } else content.innerHTML = `<p>${esc(data.message)}</p>`
   } catch {
     content.textContent = 'Could not calculate the flow.'
@@ -867,24 +965,24 @@ function storeFavorites() {
 function guide() {
   modal(
     'User guide',
-    `<h3>Explore an address</h3>
+    `<h3>Explore a case</h3>
+    <p>Choose “View case flow” to follow the Ronin withdrawals through trades into ETH. The case is archived and requires no key. For a transfer in the same asset, use “Trace USDC · 2 steps” in its details.</p>
+    <h3>Try the 100 USDC exercise</h3>${exercises}
+    <p>Choose a network, then select “Trace 100 USDC” above the feed.</p>
+    <h3>Start an investigation</h3>
     <p>Enter your Alchemy key under “API keys”. With “All networks” selected, Ariadne looks up a 0x address on five EVM networks, including BNB Smart Chain (Binance). A Base58 address or signature selects Solana. For a token, choose “Token” and enter the contract or SPL mint.</p>
     <h3>Read the feed</h3>
     <p>Each card groups the transfers in one transaction. Open a card to see the events detected. Several protocols can emit the same swap event. Verify the contract before identifying an asset.</p>
     <h3>Follow funds</h3>
-    <p>Follow the recipient’s outgoing transfers after a payment, or look back at the sender’s incoming transfers. Both searches stay on the same network and track the same asset. Timing alone cannot establish where the funds came from.</p>
+    <p>Select “Later transfers” for the recipient’s next payments, or “Earlier receipts” for the sender’s previous income. “Trace” maps up to two steps on the same network, in the same asset. It assigns funds to the earliest outgoing transfers, checking the first page of up to seven address histories. Timing alone cannot establish where the funds came from.</p>
     <h3>Explore the flow map</h3>
     <p>Hover over a badge to see what the role means. An event can identify a contract as a bridge or a liquidity pool. The archive checks code at the first observed block. Live searches check the current code. “Wallet” indicates a likely role and does not identify the owner.</p>
-    <p>Click an address to open its feed. “Back” restores the previous feed and filters. On mobile, use “Map” next to the feed title.</p>
+    <p>Click an address to open its feed. The Back button in Ariadne or your browser restores the previous feed and filters. Press Tab from the top of the page, then Enter to open the map. On mobile, use “Map” next to the feed title.</p>
     <p>The map shows up to six of the most frequent counterparties. Each arrow gets a number based on the first visible transaction for that link. Click the arrow or its number in the feed to see the transactions.</p>
     <p>For a token or transaction, arrows point from senders to the center and from the center to recipients. Filters and loaded pages determine which links appear.</p>
     <h3>Download an investigation report</h3>
-    <p>“PDF report” lists visible transactions from oldest to newest. Change filters or load more pages to adjust the scope. Each step represents one transaction. A number on the map can group several transactions.</p>
+    <p>The PDF button shows the current transaction count. The report lists visible transactions from oldest to newest. Change filters or load more pages to adjust the scope. Each step represents one transaction. A number on the map can group several transactions.</p>
     <p>This tab generates the report. It includes public references and data limitations. Check the contents before sharing.</p>
-    <h3>Splits and merges</h3>
-    <p><button class="link" data-do="demo">BNB Smart Chain exercise · Split 100 USDC</button></p>
-    <p><button class="link" data-do="demo" data-value="${solanaId}">Solana exercise · SOL and 100 USDC across two paths</button></p>
-    <p>Open a transaction and choose “Trace flow” on a transfer. The diagram allocates its amount to the first outgoing transfers and looks for shared recipients. This simulation checks the first page of up to seven address histories on a network.</p>
     <h3>Coverage limits</h3>
     <p>EVM histories include native, ERC-20 and BEP-20 transfers, plus internal transfers on Ethereum, Base, Polygon and BNB Smart Chain. Across matching is limited to the supported EVM networks.</p>
     <p>Solana includes explicit SOL and SPL transfers, including inner instructions. A wallet search includes up to six current token accounts. A mint search only finds transactions that mention the mint. Transfers in the same slot with no known order are excluded from traces.</p>
@@ -896,6 +994,10 @@ function guide() {
 
 function updateExport() {
   const button = $('.export')
+  const unit = visible.length === 1 ? 'transaction' : 'transactions'
+  $('#pdf-count').textContent = visible.length
+  $('#pdf-unit').textContent = unit
+  button.setAttribute('aria-label', `Download PDF · ${visible.length} ${unit}`)
   button.disabled = exporting || active.loading || !visible.length
   button.setAttribute('aria-busy', String(exporting))
   button.title = exporting
@@ -972,7 +1074,7 @@ document.addEventListener('click', async (e) => {
       field.value = ''
       sampleInput = false
       field.focus()
-      $('#search-error').hidden = true
+      updateSubmit()
       break
     case 'close':
       dialog.close()
@@ -980,7 +1082,11 @@ document.addEventListener('click', async (e) => {
     case 'dialog-back':
       previousDialog()
       break
+    case 'toggle-search':
+      btn.setAttribute('aria-expanded', String(btn.getAttribute('aria-expanded') !== 'true'))
+      break
     case 'home':
+      $('#search-toggle').setAttribute('aria-expanded', 'true')
       window.scrollTo(0, 0)
       field.select()
       break
@@ -990,6 +1096,7 @@ document.addEventListener('click', async (e) => {
     case 'forget':
       keys = {}
       dialog.close()
+      updateSubmit()
       toast('Keys cleared.')
       break
     case 'guide':
@@ -997,6 +1104,9 @@ document.addEventListener('click', async (e) => {
       break
     case 'mode':
       library()
+      break
+    case 'exercises':
+      modal('Try the 100 USDC exercise', exercises)
       break
     case 'case':
       openCase(value)
@@ -1008,14 +1118,25 @@ document.addEventListener('click', async (e) => {
         c,
         entityRoles(active.items.values(), q, active.roles)
       )
-      modal('Fund flow · Ronin', html, 'branches').links = links
+      const content = modal('Case overview · Ronin', html, 'branches')
+      content.links = links
+      setupPanning(content)
       break
     }
     case 'demo':
       demo('wallet', +value || 0)
       break
     case 'live':
-      start({ value: q.value, chain: q.chain, kind: q.kind, demo: false })
+    case 'new-search':
+      $('#search-toggle').setAttribute('aria-expanded', 'true')
+      dialog.close()
+      sampleInput = false
+      kind = 'wallet'
+      chain = cmd === 'live' ? q.chain : 0
+      field.value = cmd === 'live' ? q.value : ''
+      updateSearch()
+      field.focus()
+      field.select()
       break
     case 'copy':
       try {
@@ -1074,8 +1195,7 @@ document.addEventListener('click', async (e) => {
       if (!active.loading) load(active, true)
       break
     case 'retry':
-      path.pop()
-      start(q, true)
+      if (!active.loading) load(active, false)
       break
     case 'details':
       details(active.items.get(id))
@@ -1119,16 +1239,19 @@ document.addEventListener('click', async (e) => {
       showBranches(currentTx, currentTx.moves[idx])
       break
     case 'sample-flow': {
-      const tx = visible.find((t) => t.hash === examplesFor(q.chain).split)
-      showBranches(tx, tx.moves[0])
+      const tx = active.sampleFlow
+      if (tx) showBranches(tx, tx.moves[0])
       break
     }
-    case 'step': {
-      const step = path[idx]
-      path = path.slice(0, +idx)
-      start(step.q, true, step.loading ? null : step)
+    case 'step':
+      window.history.go(+idx - (path.length - 1))
+      break
+    case 'pan': {
+      const area = btn.closest('.content').querySelector('.branch-scroll')
+      area.scrollBy({ left: +value * area.clientWidth * 0.75 })
       break
     }
+    case 'skip-map':
     case 'expand':
       modal(
         'Flow map',

@@ -13,7 +13,7 @@ function columns(edges, root, limit) {
 
 // A numbered arrow can represent several transfers and several transactions.
 // Both orientations share the same groups and numbers.
-function groupRoutes(edges, chain, token) {
+function groupRoutes(edges, chain, token, scope = 'Trace') {
   const routes = new Map()
   for (const e of [...edges].sort((a, b) => chronological(a.tx || a, b.tx || b))) {
     const { depth, from, to } = e
@@ -21,6 +21,7 @@ function groupRoutes(edges, chain, token) {
     if (!routes.has(key))
       routes.set(key, {
         depth,
+        scope,
         from,
         to,
         chain,
@@ -181,7 +182,7 @@ export function roninView(items, c, roleFor) {
   const data = roninPath(items, c)
   const { origin } = data
   const cols = columns(data.edges, c.wallet, origin.raw)
-  const links = groupRoutes(data.edges, 1, origin)
+  const links = groupRoutes(data.edges, 1, origin, 'Case')
   const lists = data.paths.map(({ address, swaps, txs, returned }) => {
     return `<details class="evidence"><summary>${avatar(address, 19)} ${short(address)} · ${swaps.length} swaps via ${esc(swaps[0].protocol)} · ${ether(returned)} returned</summary>
     ${txs
@@ -193,11 +194,11 @@ export function roninView(items, c, roleFor) {
       )
       .join('')}</details>`
   })
-  const html = `<p>On March 23, 2022, <a class="link" href="https://etherscan.io/tx/${c.focus}" target="_blank" rel="noreferrer">25,500,000 USDC ${icon('external', 13)}</a> left the bridge contract. The recipient split the funds between two addresses.</p>
-    <div class="branch-scroll">
+  const html = `<p>On March 23, 2022, <a class="link" href="https://etherscan.io/tx/${c.focus}" target="_blank" rel="noreferrer">25,500,000 USDC ${icon('external', 13)}</a> left the bridge contract. The recipient split the funds between two addresses. This overview follows the trades from <b>USDC to ETH</b>.</p>
+    <div class="branch-scroll" role="region" aria-label="Flow diagram" tabindex="0">
       <div class="branch-labels"><b>Withdrawal</b><b>Split</b><b>ETH returned</b></div>
       ${chart(data, cols, origin, links, false, roleFor)}${chart(data, cols, origin, links, true, roleFor)}</div>${flowHint}
-    <p>Both accounts traded USDC for ETH. Five transfers then sent <b>${amount(data.returns.toString(), 18)} ETH</b> back to the original account. Line widths use a separate scale for each asset. Prior balances and fees can explain differences.</p>
+    <p>Both accounts traded USDC for ETH. Five transfers then sent <b>${amount(data.returns.toString(), 18)} ETH</b> back to the original account. This does not show repayment to victims. Line widths use a separate scale for each asset. Prior balances and fees can explain differences.</p>
     ${lists.join('')}`
   return { html, links }
 }
@@ -220,6 +221,12 @@ export function branchView(data, tx, m, net, demo, roleFor) {
             )
             .join('<br>')
         : 'No paths rejoin within the two steps shown.'
+  const last = cols[2].size ? 2 : 1
+  const ends = [...cols[last]]
+  const destinations = ends.length
+    ? `<div class="destinations"><b>Step ${last} · ${ends.length} ${ends.length === 1 ? 'destination' : 'destinations'}</b>
+    <ul>${ends.map(([address, raw]) => `<li><span class="mono" title="${address}">${short(address)}</span> ${format(raw.toString())}</li>`).join('')}</ul></div>`
+    : ''
   const line = (e) => `<div class="flow-line"><div>
       <span class="mono">${short(e.from)} → ${short(e.to)}</span>
       <small>${day(date(e))} at ${clock(date(e))} · ${short(e.hash)} ${copy(e.hash)}</small></div>
@@ -229,14 +236,14 @@ export function branchView(data, tx, m, net, demo, roleFor) {
     <span>${format(m.ceiling || m.raw)} tracked from ${short(tx.hash)}</span></div>
     ${
       view
-        ? `<div class="branch-scroll">
+        ? `<div class="branch-scroll" role="region" aria-label="Flow diagram" tabindex="0">
       <div class="branch-labels"><b>Received</b><b>${cols[1].size > 1 ? 'Split' : 'First step'}</b>${cols[2].size ? `<b>${hasMerge ? 'Merge' : 'Second step'}</b>` : ''}</div>
       ${chart(data, cols, m, links, false, roleFor)}${chart(data, cols, m, links, true, roleFor)}</div>${flowHint}`
         : ''
     }
-    <div class="flow-message">${message}</div>
+    <div class="flow-message">${message}</div>${destinations}
     ${data.warnings.map((w) => `<div class="note warn">${esc(w)}</div>`).join('')}
-    <p>This two-step trace matches each incoming amount to the earliest outgoing transfers of the same asset. An account can also spend funds it already held, so the diagram shows a possible path.</p>
+    <p>This trace stops when the asset changes. It matches each incoming amount to the earliest outgoing transfers of the same asset. An account can also spend funds it already held, so the diagram shows a possible path.</p>
     <details class="evidence"><summary>Observed transfers (${data.edges.length + 1})</summary>
       ${line({ ...tx, from: m.from, to: m.to, amount: m.ceiling || m.raw, raw: m.raw })}
       ${data.edges.map(line).join('')}</details>`

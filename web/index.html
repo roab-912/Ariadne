@@ -14,6 +14,7 @@
     <script type="module" src="/app.js"></script>
   </head>
   <body>
+    <button class="skip-map primary" data-do="skip-map" aria-haspopup="dialog">Skip to flow map</button>
     <header class="top">
       <div class="wrap top-inner">
         <a class="brand" href="/" aria-label="Ariadne home">
@@ -34,7 +35,7 @@
           <button data-do="favorites"><i data-icon="star"></i>Favorites</button>
         </nav>
         <div class="tools">
-          <button id="mode" data-do="mode" class="mode"></button>
+          <button id="mode" data-do="mode" aria-haspopup="dialog" class="mode"></button>
           <button data-do="keys" class="outline key-button"><i data-icon="key"></i>API keys</button>
           <button data-do="guide" class="icon-btn guide" aria-label="User guide" title="User guide">
             <i data-icon="help"></i>
@@ -43,7 +44,21 @@
       </div>
     </header>
     <main class="wrap">
-      <form id="search" autocomplete="off">
+      <section id="case-bar" aria-labelledby="case-name" hidden></section>
+      <button
+        id="search-toggle"
+        class="outline"
+        data-do="toggle-search"
+        aria-expanded="false"
+        aria-controls="search"
+      >
+        <i data-icon="search"></i>Start an investigation <span>Key required</span><i data-icon="down"></i>
+      </button>
+      <form id="search" autocomplete="off" aria-labelledby="search-title">
+        <div class="search-caption">
+          <h2 id="search-title">Start an investigation</h2>
+          <button type="button" class="link" data-do="live" hidden>Use case address</button>
+        </div>
         <div class="search-panel">
           <div class="dropdown">
             <button type="button" class="chooser" id="kind" data-do="kind" aria-expanded="false"></button>
@@ -73,16 +88,35 @@
             ></button>
             <div class="menu" id="networkMenu" hidden></div>
           </div>
-          <button class="primary" type="submit" id="submit">Trace<i data-icon="arrow"></i></button>
+          <button class="outline" type="submit" id="submit">Search live</button>
         </div>
         <div id="search-error" role="alert" hidden></div>
       </form>
-      <div id="case-bar" hidden></div>
       <div id="path" hidden></div>
       <div class="layout">
         <section id="explorer" aria-label="Transaction feed">
-          <div class="heading" id="heading"></div>
-          <div class="filters" id="filters"></div>
+          <div class="heading" id="heading">
+            <h1>Activity feed</h1>
+            <div class="identity">
+              <span id="subject"></span>
+              <button class="icon-btn favorite" data-do="favorite" aria-label="Add to favorites">
+                <i data-icon="star"></i>
+              </button>
+            </div>
+            <div class="heading-tools">
+              <button class="outline mobile-map" data-do="expand" aria-label="Flow map">
+                <i data-icon="graph"></i>Map
+              </button>
+              <button class="outline" data-do="filter" aria-label="Filters">
+                <i data-icon="filter"></i><span>Filters</span>
+              </button>
+              <button class="outline export" data-do="export">
+                <i data-icon="download"></i>PDF · <span id="pdf-count"></span> <span id="pdf-unit"></span>
+              </button>
+            </div>
+          </div>
+          <div class="filters" id="filters" role="group" aria-label="Transaction category"></div>
+          <div id="result-count" role="status" aria-atomic="true"></div>
           <div id="notice" role="status"></div>
           <div id="feed"><div class="empty">Loading feed…</div></div>
         </section>

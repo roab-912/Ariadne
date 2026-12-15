@@ -153,13 +153,15 @@ function party(tx, q, type, group) {
 function card(tx, q, nets, nodes) {
   const [type, title, group] = describe(tx, q)
   const net = nets.get(tx.chain)
+  const amountLabel = tx.moves.slice(0, 2).map((m) => `${amount(m.raw, m.decimals)} ${esc(m.symbol)}`)
+  const detailLabel = [title, ...amountLabel, short(tx.hash)].join(' · ')
   const tip = group === 'transfer' ? '' : info(group === 'contract' && tx.chain === 101 ? 'program' : group)
   const links = nodes.filter((n) => n.number && n.txs.has(txId(tx)))
   return `<article class="event ${type}">
     <div class="rail"><span>${icon(type, 21)}</span></div>
     <div class="card" data-do="details" data-id="${txId(tx)}">
       <div class="event-top">
-        <h3><button data-do="details" data-id="${txId(tx)}">${title}</button>${tip}</h3>
+        <h3><button aria-label="${detailLabel}" data-do="details" data-id="${txId(tx)}">${title}</button>${tip}</h3>
         <div class="event-party">${links.map((link) => flowBadge(link)).join('')}${party(tx, q, type, group)}</div>
         <div class="event-meta">${networkLabel(net)}<time>${clock(date(tx))}</time></div>
       </div>

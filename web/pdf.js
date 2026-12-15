@@ -11,7 +11,7 @@ const ink = '#182539',
   line = '#dce3ec',
   paper = '#f2f5f9',
   white = '#ffffff'
-const orange = '#d6451c',
+const orange = '#bb3713',
   green = '#08745d',
   blue = '#2457ad',
   purple = '#6447b6'
@@ -39,13 +39,106 @@ async function font(name) {
   return btoa(binary)
 }
 
+// jsPDF draws in page coordinates. Record the logical reading order while
+// drawing, then resolve page and link references when jsPDF assigns object IDs.
+function readingOrder(pdf) {
+  pdf.__private__.setPdfVersion('1.7')
+  const { events, write, pdfEscape, newAdditionalObject, newObjectDeferred, newObjectDeferredBegin } =
+    pdf.internal
+  const pages = []
+  let nested = false
+  function tag(role, draw, actualText, link) {
+    if (nested) return draw()
+    const index = pdf.internal.getCurrentPageInfo().pageNumber - 1
+    const entries = (pages[index] ??= [])
+    if (role === 'Artifact') write('/Artifact BMC')
+    else {
+      const id = entries.length
+      // Transfer rows use an explicit sentence so arrows have a spoken direction.
+      const alt = actualText
+        ? ' /Alt <FEFF' +
+          clean(actualText)
+            .split('')
+            .map((c) => c.charCodeAt(0).toString(16).padStart(4, '0'))
+            .join('') +
+          '>'
+        : ''
+      entries.push({ role, id, link, alt })
+      write(`/${role} << /MCID ${id} >> BDC`)
+    }
+    nested = true
+    draw()
+    nested = false
+    write('EMC')
+  }
+
+  const ref = (id) => id + ' 0 R'
+  let root
+  let nextKey
+  events.subscribe('putPage', ({ pageNumber, objId }) => {
+    if (pageNumber === 1) nextKey = pages.length
+    write('/StructParents ' + (pageNumber - 1) + ' /Tabs /S')
+    const annotations = []
+    for (const { link } of pages[pageNumber - 1]) {
+      if (!link) continue
+      const annotation = newAdditionalObject()
+      link.key = nextKey++
+      link.object = ref(annotation.objId)
+      annotations.push(link.object)
+      annotation.content = `<< /Type /Annot /Subtype /Link /P ${ref(objId)} /StructParent ${link.key}
+      /Rect [${link.rect.join(' ')}] /Border [0 0 0] /Contents (${pdfEscape(link.label)})
+      /A << /S /URI /URI (${pdfEscape(link.url)}) >> >>`
+    }
+    if (annotations.length) write('/Annots [' + annotations.join(' ') + ']')
+  })
+  events.subscribe('postPutResources', () => {
+    const object = (id, value) => {
+      newObjectDeferredBegin(id, true)
+      write('<< ' + value + ' >>')
+      write('endobj')
+    }
+    root = newObjectDeferred()
+    const doc = newObjectDeferred()
+    const children = []
+    const parents = []
+    for (const [index, entries] of pages.entries()) {
+      const page = ref(pdf.internal.getPageInfo(index + 1).objId)
+      const row = []
+      for (const { role, id, link, alt } of entries) {
+        const node = newObjectDeferred()
+        row.push(ref(node))
+        children.push(ref(node))
+        if (link) parents[link.key] = ref(node)
+        const kids = link ? `[${id} << /Type /OBJR /Obj ${link.object} >>]` : id
+        object(node, `/Type /StructElem /S /${role} /P ${ref(doc)} /Pg ${page} /K ${kids}${alt}`)
+      }
+      parents[index] = '[' + row.join(' ') + ']'
+    }
+    object(doc, `/Type /StructElem /S /Document /P ${ref(root)} /K [${children.join(' ')}]`)
+    const nums = parents.map((value, key) => key + ' ' + value).join(' ')
+    object(
+      root,
+      `/Type /StructTreeRoot /K ${ref(doc)} /ParentTree << /Nums [${nums}] >> /ParentTreeNextKey ${nextKey}`
+    )
+  })
+  events.subscribe('putCatalog', () => {
+    write('/MarkInfo << /Marked true >> /StructTreeRoot ' + ref(root))
+  })
+  return tag
+}
+
 function drawing(pdf) {
+  const tag = readingOrder(pdf)
+  const artifact = (draw) => tag('Artifact', draw)
   function face(size, bold) {
     pdf.setFont('Inter', bold ? 'bold' : 'normal').setFontSize(size)
   }
   function text(s, x, y, size = 11, color = ink, bold = false, align = 'left') {
     face(size, bold)
-    pdf.setTextColor(color).text(clean(s), x, y, { align })
+    tag('P', () => pdf.setTextColor(color).text(clean(s), x, y, { align }))
+  }
+  function heading(level, ...args) {
+    tag('H' + level, () => text(...args))
   }
   function wrap(s, max, size = 11, bold = false) {
     face(size, bold)
@@ -56,27 +149,32 @@ function drawing(pdf) {
     return Math.min(size, (size * max) / pdf.getTextWidth(clean(s)))
   }
   function paragraph(s, x, y, max, size = 11, color = muted, leading = 16) {
-    for (const row of wrap(s, max, size)) {
-      text(row, x, y, size, color)
-      y += leading
-    }
+    tag('P', () => {
+      for (const row of wrap(s, max, size)) {
+        text(row, x, y, size, color)
+        y += leading
+      }
+    })
     return y
   }
   function rule(x1, y1, x2, y2, color = line, thickness = 0.8) {
-    pdf.setDrawColor(color).setLineWidth(thickness).line(x1, y1, x2, y2)
+    artifact(() => pdf.setDrawColor(color).setLineWidth(thickness).line(x1, y1, x2, y2))
   }
   function panel(x, y, w, h, fill = paper, r = 8) {
-    pdf.setFillColor(fill).roundedRect(x, y, w, h, r, r, 'F')
+    artifact(() => pdf.setFillColor(fill).roundedRect(x, y, w, h, r, r, 'F'))
   }
   function link(label, url, x, y, size = 9) {
-    text(label, x, y, size, url ? blue : muted)
-    if (url) pdf.link(x, y - size, pdf.getTextWidth(clean(label)), size + 2, { url })
+    if (!url) return text(label, x, y, size, muted)
+    face(size, false)
+    const top = pdf.internal.pageSize.getHeight() - y + size
+    const rect = [x, top - size - 2, x + pdf.getTextWidth(clean(label)), top]
+    tag('Link', () => text(label, x, y, size, blue), null, { label: clean(label), url, rect })
   }
   function arrow(x, y, end, color = muted) {
     rule(x, y, end - 2, y, color, 1.3)
-    pdf.setFillColor(color).triangle(end - 5, y - 3, end - 5, y + 3, end, y, 'F')
+    artifact(() => pdf.setFillColor(color).triangle(end - 5, y - 3, end - 5, y + 3, end, y, 'F'))
   }
-  return { text, wrap, fit, paragraph, rule, panel, link, arrow, pdf }
+  return { text, heading, tag, artifact, wrap, fit, paragraph, rule, panel, link, arrow, pdf }
 }
 
 function furniture(d, r) {
@@ -84,34 +182,36 @@ function furniture(d, r) {
   const pages = pdf.getNumberOfPages()
   for (let i = 1; i <= pages; i++) {
     pdf.setPage(i)
-    pdf.setLineCap('round').setLineJoin('round')
-    pdf.setDrawColor('#f6552a').setLineWidth(2.6)
-    pdf.lines(
-      [
-        [9, -17],
-        [1, -1, 2, -1, 3, 0],
-        [9, 17],
-      ],
-      left,
-      45
-    )
-    pdf.lines(
-      [
-        [9, 0],
-        [-4, 7],
-        [-9, 0],
-      ],
-      left + 4,
-      38
-    )
-    pdf.setFillColor('#f6552a').circle(left + 16, 45, 1.5, 'F')
-    text('Ariadne', left + 29, 45, 16, ink, true)
-    text('INVESTIGATION REPORT', right, 35, 9, ink, true, 'right')
-    text(r.source, right, 49, 9.5, r.source === 'Practice exercise' ? orange : muted, false, 'right')
-    rule(left, 63, right, 63)
-    rule(left, 799, right, 799)
-    text('Generated ' + r.generated + ' · ' + r.zone, left, 818, 9, muted)
-    text(pad(i) + '  /  ' + pad(pages), right, 818, 10, ink, true, 'right')
+    d.artifact(() => {
+      pdf.setLineCap('round').setLineJoin('round')
+      pdf.setDrawColor('#f6552a').setLineWidth(2.6)
+      pdf.lines(
+        [
+          [9, -17],
+          [1, -1, 2, -1, 3, 0],
+          [9, 17],
+        ],
+        left,
+        45
+      )
+      pdf.lines(
+        [
+          [9, 0],
+          [-4, 7],
+          [-9, 0],
+        ],
+        left + 4,
+        38
+      )
+      pdf.setFillColor('#f6552a').circle(left + 16, 45, 1.5, 'F')
+      text('Ariadne', left + 29, 45, 16, ink, true)
+      text('INVESTIGATION REPORT', right, 35, 9, ink, true, 'right')
+      text(r.source, right, 49, 9.5, r.source === 'Practice exercise' ? orange : muted, false, 'right')
+      rule(left, 63, right, 63)
+      rule(left, 799, right, 799)
+      text('Generated ' + r.generated + ' · ' + r.zone, left, 818, 9, muted)
+      text(pad(i) + '  /  ' + pad(pages), right, 818, 10, ink, true, 'right')
+    })
   }
 }
 
@@ -127,9 +227,9 @@ function roninDiagram(d, route) {
   }
   function fork(x, y, end, color) {
     rule(x, y, x, end - 3, color, 1.6)
-    pdf.setFillColor(color).triangle(x - 4, end - 6, x + 4, end - 6, x, end, 'F')
+    d.artifact(() => pdf.setFillColor(color).triangle(x - 4, end - 6, x + 4, end - 6, x, end, 'F'))
   }
-  text('Two paths lead back to the same account', left, 309, 15, ink, true)
+  d.heading(2, 'Two paths lead back to the same account', left, 309, 15, ink, true)
   node(
     327,
     'Main account · amount split',
@@ -158,7 +258,7 @@ function roninDiagram(d, route) {
 
 function overview(d, r) {
   const { text, paragraph, panel, rule, arrow, wrap } = d
-  text('Transactions by type', left, 309, 15, ink, true)
+  d.heading(2, 'Transactions by type', left, 309, 15, ink, true)
   text('Transaction count', right, 309, 9, muted, false, 'right')
   const rows = r.groups.slice().sort((a, b) => b.n - a.n)
   let y = 335
@@ -185,7 +285,7 @@ function overview(d, r) {
   const max = Math.min(r.moves.length, Math.floor((601 - y - 16) / rowHeight))
   const title =
     max === r.moves.length ? (max === 1 ? 'Observed transfer' : 'Observed transfers') : 'First transfers'
-  text(title, left, y, 13, ink, true)
+  d.heading(2, title, left, y, 13, ink, true)
   y += 23
   let shown = 0
   const compact = (s, max) => (wrap(s, max, 10, true).length === 1 ? s : s.slice(0, 10) + '…')
@@ -193,19 +293,25 @@ function overview(d, r) {
     for (const move of step.moves) {
       if (shown++ >= max) return
       rule(left, y - 8, right, y - 8)
-      text(pad(step.number), left, y + 12, 9, muted, true)
-      text(compact(move.from, 115), 71, y + 12, 10, ink, true)
-      arrow(191, y + 8, 213, orange)
-      text(compact(move.to, 119), 225, y + 12, 10, ink, true)
-      text(step.network + (step.type === 'unverified' ? ' · unverified' : ''), 71, y + 25, 8.5, muted)
-      text(
-        wrap(move.value, 197, 10, true).length > 1 ? 'See step ' + step.number : move.value,
-        right,
-        y + 12,
-        10,
-        blue,
-        true,
-        'right'
+      d.tag(
+        'Figure',
+        () => {
+          text(pad(step.number), left, y + 12, 9, muted, true)
+          text(compact(move.from, 115), 71, y + 12, 10, ink, true)
+          arrow(191, y + 8, 213, orange)
+          text(compact(move.to, 119), 225, y + 12, 10, ink, true)
+          text(step.network + (step.type === 'unverified' ? ' · unverified' : ''), 71, y + 25, 8.5, muted)
+          text(
+            wrap(move.value, 197, 10, true).length > 1 ? 'See step ' + step.number : move.value,
+            right,
+            y + 12,
+            10,
+            blue,
+            true,
+            'right'
+          )
+        },
+        `Step ${step.number}. ${move.from} sent ${move.value} to ${move.to} on ${step.network}.${step.type === 'unverified' ? ' Unverified.' : ''}`
       )
       y += rowHeight
     }
@@ -216,7 +322,7 @@ function cover(d, r) {
   const { text, panel, paragraph, rule } = d
   text('SUMMARY', left, 90, 10, orange, true)
   text(r.dates, right, 90, 10, muted, true, 'right')
-  text(r.title, left, 124, 27, ink, true)
+  d.heading(1, r.title, left, 124, 27, ink, true)
   text(r.networks.join('  ·  ') + (r.route ? '' : '   /   ' + r.subject), left, 147, 10.5, muted)
   paragraph(r.summary, left, 177, width, 12, ink, 17)
   panel(left, 238, width, 44)
@@ -232,7 +338,7 @@ function cover(d, r) {
   if (r.route) roninDiagram(d, r.route)
   else overview(d, r)
   rule(left, 610, right, 610)
-  text('What the evidence shows', left, 638, 15, ink, true)
+  d.heading(2, 'What the evidence shows', left, 638, 15, ink, true)
   const takeaway = r.route
     ? 'The ETH returned to the account that received both withdrawals. This does not show that the victims were repaid. The archive cannot establish the final loss.'
     : r.partial
@@ -256,7 +362,7 @@ function cover(d, r) {
 
 function section(d, title, caption) {
   d.pdf.addPage()
-  d.text(title, left, 98, 21, ink, true)
+  d.heading(2, title, left, 98, 21, ink, true)
   d.text(caption, left, 119, 10, muted)
 }
 
@@ -289,10 +395,16 @@ function timeline(d, r) {
       rows.push({
         height: 14 * Math.max(value.length, sender.length, recipient.length) + 5,
         draw(y) {
-          sender.forEach((v, i) => text(v, body, y + 12 + i * 14, 10))
-          arrow(207, y + 8, 226, color)
-          recipient.forEach((v, i) => text(v, 234, y + 12 + i * 14, 10))
-          value.forEach((v, i) => text(v, right, y + 12 + i * 14, 10, ink, true, 'right'))
+          d.tag(
+            'Figure',
+            () => {
+              sender.forEach((v, i) => text(v, body, y + 12 + i * 14, 10))
+              arrow(207, y + 8, 226, color)
+              recipient.forEach((v, i) => text(v, 234, y + 12 + i * 14, 10))
+              value.forEach((v, i) => text(v, right, y + 12 + i * 14, 10, ink, true, 'right'))
+            },
+            `${m.from} sent ${m.value} to ${m.to}.`
+          )
         },
       })
       if (m.ceiling) lines('Maximum amount attributable to this path · ' + m.ceiling, 9.5, orange)
@@ -335,16 +447,18 @@ function timeline(d, r) {
         rule(55, y + 9, 55, topY + 9, line, 1.3)
         rule(body, topY - 11, right, topY - 11)
       }
-      pdf.setFillColor(color).circle(55, y + 8, 12, 'F')
+      d.artifact(() => pdf.setFillColor(color).circle(55, y + 8, 12, 'F'))
       text(pad(s.number), 55, y + 11, s.number > 99 ? 7 : 9.5, white, true, 'center')
-      text(s.time + '   /   ' + s.network + (continued ? '   /   suite' : ''), body, y + 9, 10, muted)
+      text(s.time + '   /   ' + s.network + (continued ? '   /   continued' : ''), body, y + 9, 10, muted)
       const status = s.type === 'failed' ? 'Failed' : s.type === 'unverified' ? 'Unverified' : 'Confirmed'
       text(status, right, y + 9, 9, status === 'Confirmed' ? green : color, true, 'right')
       y += 16
-      for (const title of headings) {
-        text(title, body, y + 12, 12, ink, true)
-        y += 15
-      }
+      d.tag('H3', () => {
+        for (const title of headings) {
+          text(title, body, y + 12, 12, ink, true)
+          y += 15
+        }
+      })
       y += 7
       for (const row of rows) {
         row.draw(y)
@@ -368,7 +482,7 @@ function references(d, r, end) {
   }
   function heading(label) {
     ensure(61)
-    text(label, left, y, 13, ink, true)
+    d.heading(3, label, left, y, 13, ink, true)
     y += 20
   }
   function note(label) {
@@ -381,7 +495,7 @@ function references(d, r, end) {
   }
   if (end < 365) {
     rule(left, end + 17, right, end + 17)
-    text('Reading guide and sources', left, end + 50, 18, ink, true)
+    d.heading(2, 'Reading guide and sources', left, end + 50, 18, ink, true)
     y = end + 79
   } else page()
   heading(r.targets.length > 1 ? 'Search path' : 'Starting point')

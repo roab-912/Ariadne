@@ -9,14 +9,21 @@ const url = 'http://127.0.0.1:8787'
 async function report(page) {
   const [file] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Download PDF report' }).click(),
+    page.getByRole('button', { name: /^Download PDF · / }).click(),
   ])
   assert.match(file.suggestedFilename(), /^ariadne-report-.*\.pdf$/)
   const path = await file.path()
   const bytes = await readFile(path, 'latin1')
   assert.match(bytes, /^%PDF-/)
   assert.match(bytes, /%%EOF\s*$/)
-  assert(bytes.match(/\/Type \/Page\b/g).length >= 2)
+  const pages = bytes.match(/\/Type \/Page\b/g).length
+  assert(pages >= 2)
+  assert.match(bytes, /\/StructTreeRoot \d+ 0 R/)
+  assert.match(bytes, /\/MarkInfo << \/Marked true >>/)
+  assert.match(bytes, /\/StructElem \/S \/H1\b/)
+  assert.equal(bytes.match(/\/StructParents \d+ \/Tabs \/S/g).length, pages)
+  const annotations = bytes.match(/\/Subtype \/Link/g) || []
+  assert.equal((bytes.match(/\/Type \/OBJR/g) || []).length, annotations.length)
   const links = Array.from(bytes.matchAll(/https:\/\/[^/]+\/tx\/([a-zA-Z0-9]+)/g), (match) => match[1])
   // Poppler is optional. When available, verify the text seen by a PDF reader.
   const content = spawnSync('pdftotext', ['-enc', 'UTF-8', path, '-'], {
@@ -53,6 +60,34 @@ async function verify(page) {
   await count(20)
   assert.match(await page.locator('#feed').innerText(), /25,500,000 USDC/)
   assert.match(await page.locator('#feed').innerText(), /March 23, 2022/)
+  assert.equal(await page.inputValue('#query'), '')
+  assert.match(await page.locator('#submit').innerText(), /Search live · Key required/)
+  assert.match(await page.locator('#case-bar').innerText(), /No key needed/)
+  assert.equal(await page.getByRole('button', { name: /Bridge withdrawal · 25,500,000 USDC/ }).count(), 1)
+  await page.keyboard.press('Tab')
+  assert.equal(await page.locator(':focus').getAttribute('data-do'), 'skip-map')
+  await page.keyboard.press('Enter')
+  await page.locator('dialog .map').waitFor()
+  await close()
+  assert.equal(await page.locator(':focus').getAttribute('data-do'), 'skip-map')
+  await click('live')
+  assert.equal(
+    await page.inputValue('#query'),
+    await page.locator('#subject .copy').getAttribute('data-text')
+  )
+  await page.locator('#submit').click()
+  await page.locator('#keyForm').waitFor()
+  await close()
+  await click('clear')
+  await click('filter')
+  await page.selectOption('#f-form [name=period]', '7')
+  await page.locator('#f-form .primary').click()
+  await count(0)
+  assert.match(await page.locator('#notice').innerText(), /Last 7 days/)
+  assert.match(await page.locator('#feed').innerText(), /March 2022/)
+  assert.equal(await page.locator('button[data-do="reset"]:visible').count(), 1)
+  await click('reset')
+  await count(20)
   const archive = require('../data/cases.json')
   const config = await (await page.request.get(url + '/api/config')).json()
   assert.deepEqual(
@@ -71,6 +106,7 @@ async function verify(page) {
   assert.equal(await page.locator('[data-do=picknet][data-value="10"]').count(), 0)
   assert.deepEqual(await numbers('#graph'), ['1', '2', '3', '4', '5'])
   const firstMarker = page.locator('#graph .marker').first()
+  assert.match(await firstMarker.getAttribute('aria-label'), /^Map link 1/)
   await firstMarker.focus()
   assert.equal(await page.locator('article .flow-badge.linked').count(), 2)
   await page.keyboard.press('Enter')
@@ -96,6 +132,8 @@ async function verify(page) {
   assert.equal(await page.locator('article .flow-badge').last().textContent(), '1')
   assert.match(await firstMarker.getAttribute('aria-label'), /Ronin Bridge/)
   const full = await report(page)
+  assert.equal(full.bytes.match(/\/S \/Figure /g).length, 26)
+  assert.equal(full.bytes.match(/\/Alt <FEFF/g).length, 26)
   assert.deepEqual(
     full.links,
     archive[0].items.map((t) => t.hash)
@@ -110,7 +148,9 @@ async function verify(page) {
   await click('reset')
   await click('case-path')
   assert.deepEqual(await numbers('dialog'), ['1', '2', '3', '4'])
+  assert.match(await page.locator('#modal-title').innerText(), /Case overview/)
   await page.locator('dialog .horizontal .marker').first().click()
+  assert.match(await page.locator('#modal-title').innerText(), /Case link 1/)
   assert.equal(await page.locator('.flow-row').count(), 2)
   assert.match(await page.locator('.flow-row').first().innerText(), /USDC/)
   await close()
@@ -119,8 +159,15 @@ async function verify(page) {
   await page.locator('dialog summary').first().click()
   assert.equal(await page.locator('dialog .flow-line').count(), 16)
   await close()
-  await page.locator('[data-do="category"][data-value="swap"]').click()
+  const swap = page.locator('[data-do="category"][data-value="swap"]')
+  await swap.focus()
+  await page.keyboard.press('Enter')
   await count(6)
+  assert.equal(await page.locator(':focus').getAttribute('data-value'), 'swap')
+  await page.keyboard.press('Tab')
+  assert.equal(await page.locator(':focus').getAttribute('data-value'), 'lp')
+  assert.equal(await page.locator('#result-count').innerText(), 'Showing 6 of 20 transactions')
+  assert.equal(await page.locator('.export').getAttribute('aria-label'), 'Download PDF · 6 transactions')
   const swaps = await report(page)
   assert.deepEqual(
     swaps.links,
@@ -132,6 +179,11 @@ async function verify(page) {
   }
   assert.deepEqual(await numbers('#graph'), ['1', '2'])
   await openNode(page.locator('#graph .map-node').filter({ hasText: 'Uniswap V3' }))
+  await count(3)
+  await page.goBack()
+  await count(6)
+  assert.equal(await swap.getAttribute('aria-pressed'), 'true')
+  await page.goForward()
   await count(3)
   await click('step')
   await count(6)
@@ -161,7 +213,7 @@ async function verify(page) {
   await page.reload()
   await count(20)
   assert.equal(await page.locator(selector('favorite')).getAttribute('aria-pressed'), 'true')
-  await click('guide')
+  await click('exercises')
   await click('demo')
   await count(27)
   await page.locator('[data-do=category][data-value=lp]').click()
@@ -173,6 +225,8 @@ async function verify(page) {
   assert.equal(await page.locator('dialog .flow-row').count(), 3)
   await close()
   const lp = page.locator('article.lp button.info').first()
+  const touch = await lp.boundingBox()
+  assert(touch.width >= 28 && touch.height >= 28)
   await lp.hover()
   assert.match(await page.locator('#tooltip').innerText(), /Liquidity pool/)
   await page.mouse.move(1, 1)
@@ -264,6 +318,7 @@ async function verify(page) {
   await count(5)
   await openNode(page.locator('#graph .map-node').first())
   await click('step')
+  await page.locator('#path').waitFor({ state: 'hidden' })
   assert.equal(await page.inputValue('#query'), solWallet)
   await click('network')
   await page.locator('[data-do=picknet][data-value="1"]').click()
@@ -294,7 +349,13 @@ async function verify(page) {
   assert.equal(await page.locator('article').count(), 0)
   assert(await page.locator(selector('export')).isDisabled())
   const persisted = await page.evaluate(() =>
-    JSON.stringify([localStorage, sessionStorage, document.body.innerText, location.href])
+    JSON.stringify([
+      window.history.state,
+      localStorage,
+      sessionStorage,
+      document.body.innerText,
+      location.href,
+    ])
   )
   assert(!persisted.includes(testKey))
 
@@ -344,7 +405,8 @@ async function verify(page) {
   await openNode(page.locator('#graph .map-node'))
   assert.deepEqual(calls.at(-1), [8453, recipient])
   assert.match(await page.locator('#network').innerText(), /Base/)
-  await click('step')
+  await page.goBack()
+  await page.locator('#path').waitFor({ state: 'hidden' })
   await count(1)
   assert.equal(await page.inputValue('#query'), origin)
   assert.equal(calls.length, 6)
@@ -408,9 +470,36 @@ async function verify(page) {
   assert(!(await page.locator('#key0').inputValue()))
   assert(!(await page.locator(selector('forget')).count()))
   await close()
-  for (const width of [1440, 1024, 800, 390, 320]) {
+  for (const width of [1440, 1024, 800, 640, 390, 360, 320]) {
     await page.setViewportSize({ width, height: 820 })
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    assert(await page.locator('#filters').evaluate((el) => el.clientWidth >= el.scrollWidth))
+    if (width <= 390) {
+      await click('toggle-search')
+      assert(await page.locator('#query').isVisible())
+      await click('toggle-search')
+      await page.getByRole('button', { name: /Bridge withdrawal · 25,500,000 USDC/ }).click()
+      const actions = page.locator('.trace-actions button')
+      assert.deepEqual(
+        (await actions.allTextContents()).map((s) => s.trim()),
+        ['Trace USDC · 2 steps', 'Earlier receipts', 'Later transfers']
+      )
+      assert(
+        await actions.evaluateAll((buttons) =>
+          buttons.every((b) => b.scrollWidth <= b.clientWidth && b.offsetHeight >= 44)
+        )
+      )
+      await click('branches')
+      await page.locator('.flow-message').waitFor()
+      assert.equal(await page.locator('#modal-title').innerText(), 'USDC only · 2 steps')
+      assert.equal(await page.locator('.destinations li').count(), 3)
+      await page.locator('dialog [data-do=pan][data-value="1"]').click()
+      assert(await page.locator('.branch-scroll').evaluate((el) => el.scrollLeft > 0))
+      assert(await page.locator('dialog').evaluate((el) => el.clientWidth >= el.scrollWidth))
+      await close()
+      assert.equal(await page.locator(':focus').getAttribute('data-do'), 'branches')
+      await close()
+    }
     await click('case-path')
     assert.deepEqual(await numbers('dialog'), ['1', '2', '3', '4'])
     assert(

@@ -20,102 +20,102 @@ the transactions between two points.
 
 5
 00:00:24,308 --> 00:00:28,204
-Click number one to see
-both withdrawals from the bridge.
+Click number one to see both withdrawals
+from the bridge.
 
 6
 00:00:28,384 --> 00:00:31,699
 Open the second withdrawal, in USDC.
 
 7
-00:00:31,879 --> 00:00:35,590
-Select “Follow funds”
+00:00:31,879 --> 00:00:36,019
+Select “Later transfers”
 to see what the recipient sent next.
 
 8
-00:00:35,770 --> 00:00:41,781
+00:00:36,199 --> 00:00:42,210
 We see five transfers. Each limit shows how much
 of the withdrawal that transfer could explain.
 
 9
-00:00:42,141 --> 00:00:46,257
-Select “Back”, then “View flow”
+00:00:42,570 --> 00:00:46,989
+Select “Back”, then “View case flow”
 to see both paths.
 
 10
-00:00:46,437 --> 00:00:51,566
+00:00:47,169 --> 00:00:52,297
 One address receives eleven million.
 The other receives fourteen and a half million.
 
 11
-00:00:51,746 --> 00:00:55,386
+00:00:52,477 --> 00:00:56,118
 Both accounts swap their USDC for ether.
 
 12
-00:00:55,566 --> 00:01:01,055
+00:00:56,298 --> 00:01:01,787
 The ether returns to the first account.
 This doesn’t mean the victims got their money back.
 
 13
-00:01:01,415 --> 00:01:05,998
+00:01:02,147 --> 00:01:06,730
 Close the diagram.
 Select “Swaps” to see just the six trades.
 
 14
-00:01:06,178 --> 00:01:10,959
+00:01:06,910 --> 00:01:11,690
 Click Uniswap to open its feed.
 Select “Back” to restore the filter.
 
 15
-00:01:11,139 --> 00:01:16,799
+00:01:11,870 --> 00:01:16,846
 To include all twenty transactions,
-select “All”, then “PDF report”.
+select “All”, then “PDF”.
 
 16
-00:01:16,979 --> 00:01:20,562
+00:01:17,026 --> 00:01:20,608
 The first page shows where the funds went
 and how much moved.
 
 17
-00:01:20,742 --> 00:01:25,357
+00:01:20,788 --> 00:01:25,404
 In the timeline, each blue link
 lets you check a transaction.
 
 18
-00:01:25,717 --> 00:01:30,275
-For more practice, open the help menu
-and choose the Solana exercise.
+00:01:25,764 --> 00:01:30,138
+Try the 100 USDC exercise.
+Choose Solana.
 
 19
-00:01:30,455 --> 00:01:34,084
-Select “Trace 100 USDC” below the map.
+00:01:30,318 --> 00:01:34,156
+Select “Trace 100 USDC” above the feed.
 
 20
-00:01:34,264 --> 00:01:38,206
+00:01:34,336 --> 00:01:38,278
 Two transfers of fifty
 come together at one address.
 
 21
-00:01:38,566 --> 00:01:43,340
+00:01:38,638 --> 00:01:43,412
 For a live search, open “API keys”
 and enter your Alchemy key.
 
 22
-00:01:43,520 --> 00:01:47,965
+00:01:43,592 --> 00:01:48,037
 We’ll leave these fields empty.
 Never enter a wallet’s private key.
 
 23
-00:01:48,145 --> 00:01:52,703
+00:01:48,217 --> 00:01:52,775
 Choose a wallet, transaction or token,
 then select a network.
 
 24
-00:01:52,883 --> 00:01:58,848
-Paste the public reference and click “Trace”.
+00:01:52,955 --> 00:01:59,140
+Paste the public reference and click “Search live”.
 Ariadne asks for a key if it needs one.
 
 25
-00:01:59,208 --> 00:02:03,150
+00:01:59,500 --> 00:02:03,443
 You can explore the Ronin case
 and download its report offline.
